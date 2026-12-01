@@ -185,18 +185,10 @@ class SolveProcess:
         self.astrom_sources = self.select_solve_sources(skip_bright,
                                                         exp_factor)
 
-        if self.numexp > 4 and multiexp.have_sklearn:
-            nrows = len(self.astrom_sources)
-            coords = np.empty((nrows, 3))
-            coords[:,0] = self.astrom_sources['x_source']
-            coords[:,1] = self.astrom_sources['y_source']
-            coords[:,2] = 0.
-            dist_peak = multiexp.find_peak_separation(coords[:,:2])
-
-            coords[:,2] = (self.astrom_sources['mag_auto'] * dist_peak * 10.
-                           / exp_factor**2)
-            self.exp_numbers = multiexp.find_pattern(self.ctx, coords,
-                                                     dist_peak, self.numexp)
+        if self.numexp > 4:
+            self.exp_numbers = multiexp.find_pattern(self.ctx, self.sources,
+                                                     self.astrom_sources,
+                                                     self.numexp, exp_factor)
 
         # Output short-listed star data to FITS file
         xycat = Table()
@@ -687,6 +679,8 @@ class SolveProcess:
         xr,yr = w.all_world2pix(astref_table['ra'], astref_table['dec'], 1,
                                 quiet=True)
         coords_ref = np.vstack((xr, yr)).T
+        # The WCS gives NaN for stars it cannot place; KDT rejects NaN
+        coords_ref = coords_ref[np.isfinite(coords_ref).all(axis=1)]
         coords_plate = np.vstack((self.astrom_sources['x_source'],
                                   self.astrom_sources['y_source'])).T
         kdt = KDT(coords_ref)
@@ -1002,6 +996,7 @@ class SolveProcess:
                                 astref_table['dec'], 1)
 
         coords_ref_sol = np.vstack((xr, yr)).T
+        coords_ref_sol = coords_ref_sol[np.isfinite(coords_ref_sol).all(axis=1)]
 
         if scamp_ndeg > 5:
             tolerance = ((5. * solution.scamp_sigma_mean / solution.pixel_scale)
