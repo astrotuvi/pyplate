@@ -282,6 +282,18 @@ def test_find_pattern_uses_clusters_short_of_numexp_if_grouping_fails(monkeypatc
                for m in ctx.log.messages)
 
 
+def test_find_pattern_survives_grouping_error(monkeypatch):
+    _grouping_only(monkeypatch)
+
+    def broken(*args):
+        raise IndexError('index 5 is out of bounds')
+    monkeypatch.setattr(grouping, 'find_with_hint', broken)
+    ctx = _Context()
+
+    assert multiexp.find_pattern(ctx, _random_sources(500), _random_sources(500), 6) is None
+    assert any('failed with IndexError: index 5' in m for m in ctx.log.messages)
+
+
 def test_find_pattern_without_sklearn(monkeypatch):
     _grouping_only(monkeypatch)
 

@@ -251,6 +251,11 @@ def _group_numbers(ctx, sources, astrom_sources, numexp):
         ctx.log.write('Finding multi-exposure pattern failed: {}'.format(e),
                       level=2, event=31)
         return None
+    except Exception as e:
+        # An error in the grouping must not stop the solving
+        ctx.log.write('Grouping the sources by exposure failed with {}: {}'
+                      .format(type(e).__name__, e), level=2, event=31)
+        return None
 
     n = found.n
     ctx.log.write('Found a pattern of {:d} images (numexp {:d}); '
