@@ -169,7 +169,7 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
     exposure.
 
     The numbers of `find_cluster_pattern` (it needs scikit-learn) are used
-    if it finds exactly numexp exposures. Otherwise all sources are grouped
+    if it finds exactly numexp exposures. Otherwise sources are grouped
     with `grouping.find_with_hint`, and the exposures are numbered in the
     order the solver should try them (`_renumber`).
 
@@ -178,7 +178,8 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
     ctx
         Context of the process (image size and log).
     sources
-        All sources of the scan.
+        Sources to group by exposure (the solver gives the brightest clean
+        ones, see `SolveProcess.select_solve_sources`).
     astrom_sources
         The sources selected for astrometric solving, a subset of sources.
     numexp
@@ -229,7 +230,7 @@ def _cluster_numbers(ctx, astrom_sources, numexp, exp_factor):
 
 
 def _group_numbers(ctx, sources, astrom_sources, numexp):
-    """Exposure numbers from grouping all sources by exposure (see
+    """Exposure numbers from grouping sources by exposure (see
     `_renumber`), or None if too few are numbered or they fit poorly."""
     x = np.asarray(sources['x_source'], dtype=float)
     y = np.asarray(sources['y_source'], dtype=float)

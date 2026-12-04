@@ -366,8 +366,8 @@ def test_find_pattern_logs_every_exposure(monkeypatch):
 
 @pytest.mark.parametrize('numexp', [4, 6])
 def test_solve_plate_calls_find_pattern(tmp_path, monkeypatch, numexp):
-    # With more than 4 exposures: all sources, the astrometric sources,
-    # numexp and the exposure factor (log10(100 / 10) + 1 = 2); the
+    # With more than 4 exposures: the pattern sources, the astrometric
+    # sources, numexp and the exposure factor (log10(100 / 10) + 1 = 2); the
     # numbers it returns are what the solver uses
     calls = []
     numbers = np.arange(1, numexp + 1)
@@ -410,9 +410,10 @@ def test_solve_plate_calls_find_pattern(tmp_path, monkeypatch, numexp):
 
     if numexp > 4:
         assert len(calls) == 1
-        _, all_sources, astrom, n, exp_factor = calls[0]
-        assert all_sources is proc.sources and astrom is proc.astrom_sources
-        assert len(astrom) < len(all_sources)
+        _, pattern, astrom, n, exp_factor = calls[0]
+        assert pattern is proc.pattern_sources and astrom is proc.astrom_sources
+        assert len(astrom) < len(pattern)
+        assert np.array_equal(pattern[:len(astrom)], astrom)
         assert n == numexp and exp_factor == pytest.approx(2.)
         assert proc.exp_numbers is numbers
     else:

@@ -78,7 +78,7 @@ def find_with_hint(x: np.ndarray, y: np.ndarray, mag: np.ndarray,
     Parameters
     ----------
     x, y
-        Pixel coordinates of all sources of one scan.
+        Pixel coordinates of the sources of one scan.
     mag
         Magnitudes of the sources (99 where unknown).
     numexp
