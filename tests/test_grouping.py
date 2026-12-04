@@ -34,8 +34,8 @@ class _Context:
 
 
 def _grouping_only(monkeypatch):
-    """find_pattern without find_cluster_pattern, as without scikit-learn."""
-    monkeypatch.setattr(multiexp, 'have_sklearn', False)
+    """find_pattern with a find_cluster_pattern that finds no pattern."""
+    monkeypatch.setattr(multiexp, 'find_cluster_pattern', lambda *args: None)
 
 
 def _fake_plate(pattern, n_stars=600, size=4000, seed=1, drift=2e-5):
@@ -241,7 +241,6 @@ def test_find_pattern_without_pattern():
 
 
 def test_find_pattern_uses_clusters_with_all_exposures(monkeypatch):
-    monkeypatch.setattr(multiexp, 'have_sklearn', True)
     numbers = np.repeat([1, 2, 3, 4, 5, 6, 0], [30, 50, 40, 20, 60, 5, 10])
 
     def clusters(ctx, coords, dist_peak, numexp):
@@ -261,7 +260,6 @@ def test_find_pattern_uses_clusters_with_all_exposures(monkeypatch):
                                    np.repeat(np.arange(1, 8), 100),
                                    None])
 def test_find_pattern_groups_unless_clusters_find_numexp(monkeypatch, found):
-    monkeypatch.setattr(multiexp, 'have_sklearn', True)
     monkeypatch.setattr(multiexp, 'find_cluster_pattern', lambda *args: found)
     sources = _random_sources(600)
     slot = _labels(600, 600)
@@ -271,7 +269,6 @@ def test_find_pattern_groups_unless_clusters_find_numexp(monkeypatch, found):
 
 
 def test_find_pattern_uses_clusters_short_of_numexp_if_grouping_fails(monkeypatch):
-    monkeypatch.setattr(multiexp, 'have_sklearn', True)
     numbers = np.repeat([1, 2, 3, 4, 5], 100)
     monkeypatch.setattr(multiexp, 'find_cluster_pattern', lambda *args: numbers)
     monkeypatch.setattr(grouping, 'find_with_hint', _no_pattern)
@@ -284,7 +281,6 @@ def test_find_pattern_uses_clusters_short_of_numexp_if_grouping_fails(monkeypatc
                for m in ctx.log.messages)
 
 
-@pytest.mark.skipif(not multiexp.have_sklearn, reason='needs scikit-learn')
 def test_find_pattern_no_warning_if_grouping_succeeds(monkeypatch):
     # The clustering fails on random sources; that is no warning when the
     # grouping numbers the sources
@@ -309,23 +305,9 @@ def test_find_pattern_survives_grouping_error(monkeypatch):
     assert any('failed with IndexError: index 5' in m for m in ctx.log.messages)
 
 
-def test_find_pattern_without_sklearn(monkeypatch):
-    _grouping_only(monkeypatch)
-
-    def clusters(*args):
-        raise AssertionError('find_cluster_pattern needs scikit-learn')
-    monkeypatch.setattr(multiexp, 'find_cluster_pattern', clusters)
-    sources = _random_sources(600)
-    slot = _labels(600, 600)
-    _stub_grouping(monkeypatch, slot)
-
-    assert np.array_equal(multiexp.find_pattern(_Context(), sources, sources, 6), slot + 1)
-
-
 def test_find_pattern_clustering_coordinates(monkeypatch):
     # x, y and mag * 10 * dist_peak / exp_factor**2 (99 for unknown mag),
     # from float32 magnitudes as in SourceTable, without changing the input
-    monkeypatch.setattr(multiexp, 'have_sklearn', True)
     sources = _random_sources(300).astype([('source_num', 'i4'), ('x_source', 'f8'),
                                            ('y_source', 'f8'), ('mag_auto', 'f4')])
     sources['mag_auto'][::7] = np.nan
@@ -449,7 +431,6 @@ def test_solve_plate_calls_find_pattern(tmp_path, monkeypatch, numexp):
         assert calls == [] and proc.exp_numbers is None
 
 
-@pytest.mark.skipif(not multiexp.have_sklearn, reason='needs scikit-learn')
 def test_find_cluster_pattern_six_exposures(monkeypatch):
     monkeypatch.setattr(grouping, 'find_with_hint', _no_grouping)
     x, y, mag, truth = _fake_plate(np.cumsum([0, 88, 101, 93, 99, 87]), n_stars=300,
@@ -464,7 +445,6 @@ def test_find_cluster_pattern_six_exposures(monkeypatch):
     assert _wrong_share(exp_num - 1, truth[ind]) < 0.01
 
 
-@pytest.mark.skipif(not multiexp.have_sklearn, reason='needs scikit-learn')
 def test_find_pattern_crowded_plate():
     # Overlapping images defeat the clustering; the grouping takes over
     x, y, mag, truth = _fake_plate(np.cumsum([0, 88, 101, 93, 99, 87]))
@@ -518,7 +498,6 @@ def _dr4_check(exp_num, solution):
     return majority, _wrong_share(exp_num[known] - 1, solution[known])
 
 
-@pytest.mark.skipif(not multiexp.have_sklearn, reason='needs scikit-learn')
 def test_real_plate_clustering(monkeypatch):
     # The clustering finds all 11 exposures; the grouping does not run
     monkeypatch.setattr(grouping, 'find_with_hint', _no_grouping)

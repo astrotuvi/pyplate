@@ -76,7 +76,7 @@ Python 3.12 or later. On this machine the conda env `applause` matches the versi
 
 ```bash
 pip install -e .            # basic install
-pip install -e .[ml]        # + scikit-learn/tensorflow (artifact classification)
+pip install -e .[ml]        # + tensorflow (artifact classification)
 pip install -e .[pgsql]     # + psycopg2; [mysql] for pymysql
 
 pytest tests                                         # all tests (no database server needed)

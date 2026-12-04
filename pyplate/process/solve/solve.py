@@ -566,7 +566,7 @@ class SolveProcess:
     def _select_by_neighbours(self, solution_seq):
         """Sources whose two nearest neighbours are within a 90-degree
         angle, in the largest compact group of the vectors between the
-        neighbours (with scikit-learn)."""
+        neighbours."""
         num_astrom_sources = len(self.astrom_sources)
         coords = np.empty((num_astrom_sources, 2))
         coords[:,0] = self.astrom_sources['x_source']
@@ -584,31 +584,30 @@ class SolveProcess:
 
         # Find clusters of vectors (from the nearest neighbor to the
         # second nearest) and take the largest cluster
-        if multiexp.have_sklearn:
-            dx = x2[indmask] - x1[indmask]
-            dy = y2[indmask] - y1[indmask]
-            dxdy = np.vstack((dx, dy)).T
-            db = multiexp.DBSCAN(eps=2.0, min_samples=10).fit(dxdy)
-            labels = db.labels_
-            lab, cnt = np.unique(labels[labels>-1], return_counts=True)
+        dx = x2[indmask] - x1[indmask]
+        dy = y2[indmask] - y1[indmask]
+        dxdy = np.vstack((dx, dy)).T
+        db = multiexp.DBSCAN(eps=2.0, min_samples=10).fit(dxdy)
+        labels = db.labels_
+        lab, cnt = np.unique(labels[labels>-1], return_counts=True)
 
-            # Sort clusters by the number of members (descending order)
-            if len(lab) > 1:
-                ind_sort = np.argsort(cnt)[::-1]
+        # Sort clusters by the number of members (descending order)
+        if len(lab) > 1:
+            ind_sort = np.argsort(cnt)[::-1]
 
-                for i in ind_sort:
-                    clumpmask = (labels == lab[i])
-                    dxm = np.mean(dx[clumpmask])
-                    dym = np.mean(dy[clumpmask])
-                    dxs = np.std(dx[clumpmask])
-                    dys = np.std(dy[clumpmask])
+            for i in ind_sort:
+                clumpmask = (labels == lab[i])
+                dxm = np.mean(dx[clumpmask])
+                dym = np.mean(dy[clumpmask])
+                dxs = np.std(dx[clumpmask])
+                dys = np.std(dy[clumpmask])
 
-                    # Check if cluster is compact and away from center
-                    # If yes, then interrupt the loop
-                    if np.maximum(dxs, dys) < np.sqrt(dxm**2 + dym**2):
-                        break
+                # Check if cluster is compact and away from center
+                # If yes, then interrupt the loop
+                if np.maximum(dxs, dys) < np.sqrt(dxm**2 + dym**2):
+                    break
 
-                use_sources = self.astrom_sources[indmask][clumpmask]
+            use_sources = self.astrom_sources[indmask][clumpmask]
 
         # Output for checking
         t = Table()

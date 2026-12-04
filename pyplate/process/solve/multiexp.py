@@ -5,6 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
 from scipy.linalg import lstsq
+from sklearn.cluster import DBSCAN
 
 from ..context import ProcessContext
 from . import grouping
@@ -13,12 +14,6 @@ try:
     from scipy.spatial import cKDTree as KDT
 except ImportError:
     from scipy.spatial import KDTree as KDT
-
-try:
-    from sklearn.cluster import DBSCAN
-    have_sklearn = True
-except ImportError:
-    have_sklearn = False
 
 try:
     import statsmodels.api as sm
@@ -168,10 +163,10 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
     Find the multi-exposure pattern and number the astrometric sources by
     exposure.
 
-    The numbers of `find_cluster_pattern` (it needs scikit-learn) are used
-    if it finds exactly numexp exposures. Otherwise sources are grouped
-    with `grouping.find_with_hint`, and the exposures are numbered in the
-    order the solver should try them (`_renumber`). If the grouping gives
+    The numbers of `find_cluster_pattern` are used if it finds exactly
+    numexp exposures. Otherwise sources are grouped with
+    `grouping.find_with_hint`, and the exposures are numbered in the order
+    the solver should try them (`_renumber`). If the grouping gives
     no numbers, the clustering numbers are used whatever their count.
 
     Parameters
@@ -200,18 +195,15 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
 
     ctx.log.write('Finding multi-exposure pattern', level=3, event=31)
 
-    clustered = None
+    clustered = _cluster_numbers(ctx, astrom_sources, numexp, exp_factor)
 
-    if have_sklearn:
-        clustered = _cluster_numbers(ctx, astrom_sources, numexp, exp_factor)
+    if clustered is not None:
+        if clustered.max() == numexp:
+            return clustered
 
-        if clustered is not None:
-            if clustered.max() == numexp:
-                return clustered
-
-            ctx.log.write('Clustering found {:d} exposures, not {:d}; grouping '
-                          'the sources by exposure instead'
-                          .format(clustered.max(), numexp), level=4, event=31)
+        ctx.log.write('Clustering found {:d} exposures, not {:d}; grouping '
+                      'the sources by exposure instead'
+                      .format(clustered.max(), numexp), level=4, event=31)
 
     exp_num = _group_numbers(ctx, sources, astrom_sources, numexp)
 
