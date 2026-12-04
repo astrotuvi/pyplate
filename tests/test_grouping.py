@@ -268,16 +268,18 @@ def test_find_pattern_groups_unless_clusters_find_numexp(monkeypatch, found):
     assert np.array_equal(multiexp.find_pattern(_Context(), sources, sources, 6), slot + 1)
 
 
-def test_find_pattern_logs_clusters_short_of_numexp(monkeypatch):
+def test_find_pattern_uses_clusters_short_of_numexp_if_grouping_fails(monkeypatch):
     monkeypatch.setattr(multiexp, 'have_sklearn', True)
-    monkeypatch.setattr(multiexp, 'find_cluster_pattern',
-                        lambda *args: np.repeat([1, 2, 3, 4, 5], 100))
+    numbers = np.repeat([1, 2, 3, 4, 5], 100)
+    monkeypatch.setattr(multiexp, 'find_cluster_pattern', lambda *args: numbers)
     monkeypatch.setattr(grouping, 'find_with_hint', _no_pattern)
     sources = _random_sources(500)
     ctx = _Context()
 
-    assert multiexp.find_pattern(ctx, sources, sources, 6) is None
+    assert np.array_equal(multiexp.find_pattern(ctx, sources, sources, 6), numbers)
     assert any('found 5 exposures, not 6' in m for m in ctx.log.messages)
+    assert any('Using the 5 exposures found by clustering' in m
+               for m in ctx.log.messages)
 
 
 def test_find_pattern_without_sklearn(monkeypatch):

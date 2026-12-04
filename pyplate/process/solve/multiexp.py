@@ -171,7 +171,8 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
     The numbers of `find_cluster_pattern` (it needs scikit-learn) are used
     if it finds exactly numexp exposures. Otherwise sources are grouped
     with `grouping.find_with_hint`, and the exposures are numbered in the
-    order the solver should try them (`_renumber`).
+    order the solver should try them (`_renumber`). If the grouping gives
+    no numbers, the clustering numbers are used whatever their count.
 
     Parameters
     ----------
@@ -199,18 +200,33 @@ def find_pattern(ctx: ProcessContext, sources: np.ndarray,
 
     ctx.log.write('Finding multi-exposure pattern', level=3, event=31)
 
+    clustered = None
+
     if have_sklearn:
-        exp_num = _cluster_numbers(ctx, astrom_sources, numexp, exp_factor)
+        clustered = _cluster_numbers(ctx, astrom_sources, numexp, exp_factor)
 
-        if exp_num is not None:
-            return exp_num
+        if clustered is not None:
+            if clustered.max() == numexp:
+                return clustered
 
-    return _group_numbers(ctx, sources, astrom_sources, numexp)
+            ctx.log.write('Clustering found {:d} exposures, not {:d}; grouping '
+                          'the sources by exposure instead'
+                          .format(clustered.max(), numexp), level=4, event=31)
+
+    exp_num = _group_numbers(ctx, sources, astrom_sources, numexp)
+
+    # Numbers for a pattern of another size are better than none
+    if exp_num is None and clustered is not None:
+        ctx.log.write('Using the {:d} exposures found by clustering'
+                      .format(clustered.max()), level=4, event=31)
+        return clustered
+
+    return exp_num
 
 
 def _cluster_numbers(ctx, astrom_sources, numexp, exp_factor):
-    """Exposure numbers from find_cluster_pattern, or None if it does not
-    find exactly numexp exposures."""
+    """Exposure numbers from find_cluster_pattern (None if it finds no
+    pattern)."""
     mag = np.array(astrom_sources['mag_auto'], dtype=float)
     mag[~np.isfinite(mag)] = 99.   # DBSCAN does not accept NaN
     coords = np.empty((len(astrom_sources), 3))
@@ -218,15 +234,7 @@ def _cluster_numbers(ctx, astrom_sources, numexp, exp_factor):
     coords[:, 1] = astrom_sources['y_source']
     dist_peak = find_peak_separation(coords[:, :2])
     coords[:, 2] = mag * dist_peak * 10. / exp_factor**2
-    exp_num = find_cluster_pattern(ctx, coords, dist_peak, numexp)
-
-    if exp_num is not None and exp_num.max() != numexp:
-        ctx.log.write('Clustering found {:d} exposures, not {:d}; grouping '
-                      'the sources by exposure instead'
-                      .format(exp_num.max(), numexp), level=4, event=31)
-        return None
-
-    return exp_num
+    return find_cluster_pattern(ctx, coords, dist_peak, numexp)
 
 
 def _group_numbers(ctx, sources, astrom_sources, numexp):
