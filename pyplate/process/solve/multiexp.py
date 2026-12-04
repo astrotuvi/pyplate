@@ -410,7 +410,7 @@ def _find_star_clusters(ctx, coords, dist_peak, numexp):
 
     if num_accepted_clusters < 5:
         ctx.log.write('Not enough source clusters found (<5)!',
-                      level=2, event=31)
+                      level=4, event=31)
         return None
     else:
         ctx.log.write('Use {:d} source clusters'
@@ -543,8 +543,8 @@ def _exposure_offsets(ctx, xy_local, num_accepted_clusters):
                   double_newline=False)
 
     if num_exp_clusters == 0:
-        ctx.log.write('Finding multi-exposure pattern failed!',
-                      level=2, event=31)
+        ctx.log.write('Finding multi-exposure pattern by clustering failed!',
+                      level=4, event=31)
         return None
 
     # Find cluster centers and sort them
@@ -604,7 +604,7 @@ def _assign_exposures(ctx, coords, xy_mean_exp, fit):
 
     if num_found < 10:
         ctx.log.write('Not enough patterns found (<10)!',
-                      level=2, event=31)
+                      level=4, event=31)
         exp_num = None
 
     return exp_num

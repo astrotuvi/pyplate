@@ -18,9 +18,11 @@ class _Log:
 
     def __init__(self):
         self.messages = []
+        self.levels = []
 
     def write(self, message, **kwargs):
         self.messages.append(message)
+        self.levels.append(kwargs.get('level'))
 
 
 class _Context:
@@ -280,6 +282,19 @@ def test_find_pattern_uses_clusters_short_of_numexp_if_grouping_fails(monkeypatc
     assert any('found 5 exposures, not 6' in m for m in ctx.log.messages)
     assert any('Using the 5 exposures found by clustering' in m
                for m in ctx.log.messages)
+
+
+@pytest.mark.skipif(not multiexp.have_sklearn, reason='needs scikit-learn')
+def test_find_pattern_no_warning_if_grouping_succeeds(monkeypatch):
+    # The clustering fails on random sources; that is no warning when the
+    # grouping numbers the sources
+    sources = _random_sources(600)
+    _stub_grouping(monkeypatch, _labels(600, 600))
+    ctx = _Context()
+
+    assert multiexp.find_pattern(ctx, sources, sources, 6) is not None
+    assert any('Not enough source clusters' in m for m in ctx.log.messages)
+    assert all(level is None or level > 2 for level in ctx.log.levels)
 
 
 def test_find_pattern_survives_grouping_error(monkeypatch):
