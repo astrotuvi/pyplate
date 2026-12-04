@@ -21,7 +21,6 @@ import numpy as np
 from scipy.ndimage import maximum_filter
 from scipy.spatial import cKDTree
 
-_WORKERS = 2                # threads per KD-tree query
 _MIN_GAP = 15               # px; closer images are a star split in two
 _MAG_TOLERANCE = 1          # mag; images of a star differ less than this
 _N_SHAPES = 3               # shapes judged at a time
@@ -258,8 +257,7 @@ def _points_found(tree, spots, mag, n_spots, tolerance):
     """Score of each source for the sources found at its n_spots spots (one
     block of len(mag) rows per spot): up to 1 per spot, more the closer."""
     N = len(mag)
-    dists, js = tree.query(spots, distance_upper_bound=tolerance,
-                           workers=_WORKERS)
+    dists, js = tree.query(spots, distance_upper_bound=tolerance)
     score = np.zeros(N)
     for dist, j in zip(dists.reshape(n_spots, N), js.reshape(n_spots, N)):
         found = np.isfinite(dist)

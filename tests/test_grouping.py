@@ -482,7 +482,12 @@ def test_find_pattern_crowded_plate():
 
 def _real_plate(plate_id, scan_id):
     """find_pattern's arguments for an APPLAUSE DR4 scan, and DR4's
-    solution_num of each astrometric source (0 for none)."""
+    solution_num of each astrometric source (0 for none).
+
+    The pattern sources are the astrometric sources and then the brightest
+    of the others, up to NUM_PATTERN_SOURCES, as SolveProcess gives them
+    (but without flag_clean, which the files do not have).
+    """
     name = 'plate_{}_scan_{}.fits.gz'.format(plate_id, scan_id)
 
     with fits.open(os.path.join(DR4_DIR, name)) as hdul:
@@ -495,8 +500,11 @@ def _real_plate(plate_id, scan_id):
     ctx = _Context()
     ctx.imwidth, ctx.imheight = header['IMWIDTH'], header['IMHEIGHT']
     ind = np.flatnonzero(rank)[np.argsort(rank[rank > 0])]
-    return ((ctx, sources, sources[ind], header['NUMEXP'], header['EXPFACT']),
-            solution[ind])
+    others = np.flatnonzero(rank == 0)
+    others = others[np.argsort(sources['mag_auto'][others])]
+    pattern = np.concatenate([ind, others[:solve.NUM_PATTERN_SOURCES - len(ind)]])
+    return ((ctx, sources[pattern], sources[ind], header['NUMEXP'],
+             header['EXPFACT']), solution[ind])
 
 
 def _dr4_check(exp_num, solution):
@@ -536,19 +544,17 @@ def test_real_plate_grouping():
     assert sorted(majority) == list(range(1, 10))
 
 
-def test_real_plate_merged_exposure_last():
-    # The exposure with the most sources holds three DR4 solutions; it is
-    # numbered last, after seven clean ones
+def test_real_plate_eleven_of_twelve():
+    # 12 DR4 solutions; 11 exposures are found, each one DR4 solution (with
+    # all sources, an exposure held three solutions)
     args, solution = _real_plate(5869, 7441)
     exp_num = multiexp.find_pattern(*args)
 
-    assert exp_num.max() == 8
-    assert np.bincount(exp_num)[1:].argmax() == 7
-    last = np.bincount(solution[(exp_num == 8) & (solution > 0)])
-    assert last.max() < 0.5 * last.sum()
-    majority, wrong = _dr4_check(np.where(exp_num < 8, exp_num, 0), solution)
+    assert exp_num.max() == 11
+    assert (exp_num > 0).mean() > 0.5
+    majority, wrong = _dr4_check(exp_num, solution)
     assert wrong < 0.01
-    assert len(set(majority)) == 7
+    assert len(set(majority) - {0}) == 11
 
 
 def test_real_plate_poor_fit():
