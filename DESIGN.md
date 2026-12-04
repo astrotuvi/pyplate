@@ -95,6 +95,7 @@ pyplate/
       anet.py               astrometry.net wrapper
       scamp.py              SCAMP wrapper + refinement
       multiexp.py           finding multi-exposure and scanner patterns
+      grouping.py           grouping sources by exposure (fallback of multiexp.py)
       solution.py           SolutionSet, Solution, ScannerPattern
     crossmatch/
       __init__.py
@@ -673,7 +674,7 @@ table's columns.
 | `SolveProcess.solve_plate` (~260) | `select_solve_sources`, `multiexp.find_pattern()`, a loop over `find_next_solution()` and `add_solution()` (unique or duplicate), `improve_solutions()` twice, `solution_set()` |
 | `find_astrometric_solution` (~585) | `find_next_solution`: `select_sources` (by exposure number, by nearest-neighbour pattern for multiple exposures, or in force mode); `anet.solve_field` (writes the source list and backend config, runs `solve-field`, retries without SIP); `Solution.from_anet`; `select_reference_stars`; `refine_solution` (`scamp.write_reference_catalog`, `scamp.write_tan_ahead`, `scamp.refine`, `scamp.parse_results`); `remove_matched_sources` |
 | `improve_astrometric_solutions` (~370) | `improve_solutions`: isolated reference stars and sources, `crossmatch_cartesian`, `multiexp.find_scanner_pattern`, the pattern table, and for each solution `scamp.refine`, `scamp.parse_results`, `scamp.set_statistics` |
-| `find_multiexp_pattern` (~235) | `multiexp.find_pattern` and its helpers: star clusters, cluster centres, scale and rotation across the plate, exposure offsets, exposure numbers |
+| `find_multiexp_pattern` (~235) | `multiexp.find_cluster_pattern` and its helpers: star clusters, cluster centres, scale and rotation across the plate, exposure offsets, exposure numbers. `multiexp.find_pattern` uses its numbers when it finds exactly numexp exposures, otherwise the grouping (`grouping.py`), and the numbers of another count only if the grouping gives none |
 | `SourceTable.crossmatch_gaia` (~230) | the `crossmatch/` package, run by `PlateProcess.match_catalog` (6.5) |
 
 `ProcessLog` moves to `process/log.py`. Event and level numbers stay as they
@@ -865,9 +866,9 @@ Test files: `test_ddl.py` (points 1 and the DR5 SQL of 7.3),
 ### 7.3 Tests of new behaviour
 
 The references in `tests/ver4` check that the new code does the same as the
-current code. The following parts of step 1 are new or differ on purpose, so
-the references do not cover them; each needs its own unit tests, written
-together with the code:
+current code. The following parts of step 1, and later changes, are new or
+differ on purpose, so the references do not cover them; each needs its own
+unit tests, written together with the code:
 
 | Test | What it checks |
 |---|---|
@@ -879,6 +880,7 @@ together with the code:
 | Batches | Writing about 2,500 source rows sends `executemany` in batches of 1000 rows with no row lost or repeated |
 | NumPy values | The backends pass NumPy numbers to the database driver as plain Python values (the current PostgreSQL code registers converters for them) |
 | Encodings | WFPDB and CSV files are read with `[WFPDB] encoding` and `csv_encoding`; the Latin-1 copy of the POT015 records gives the results of archive `pot015` (see `tests/ver4/README.md`) |
+| Grouping by exposure | `test_grouping.py`, on fake plates with a known answer: the pattern found and the shares of sources labelled and labelled wrongly; on four APPLAUSE DR4 scans (`tests/data/grouping`), the numbers `find_pattern` gives against DR4's `solution_num`; which method `multiexp.find_pattern` uses, and that it returns None rather than numbers that fit the pattern poorly. The reference plates (4 and 1 exposures) don't reach `find_pattern` |
 
 ## 8. Order of work
 

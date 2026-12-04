@@ -7,6 +7,7 @@ from scipy.interpolate import InterpolatedUnivariateSpline
 from scipy.linalg import lstsq
 
 from ..context import ProcessContext
+from . import grouping
 
 try:
     from scipy.spatial import cKDTree as KDT
@@ -160,11 +161,167 @@ def get_scale_rotation(xy1: np.ndarray, xy2: np.ndarray
     return scale, rot_angle, R
 
 
-def find_pattern(ctx: ProcessContext, coords: np.ndarray, dist_peak: float,
-                 numexp: int) -> np.ndarray | None:
+def find_pattern(ctx: ProcessContext, sources: np.ndarray,
+                 astrom_sources: np.ndarray, numexp: int,
+                 exp_factor: float = 1.) -> np.ndarray | None:
     """
-    Find the multi-exposure pattern in coords and number the sources by
+    Find the multi-exposure pattern and number the astrometric sources by
     exposure.
+
+    The numbers of `find_cluster_pattern` (it needs scikit-learn) are used
+    if it finds exactly numexp exposures. Otherwise sources are grouped
+    with `grouping.find_with_hint`, and the exposures are numbered in the
+    order the solver should try them (`_renumber`). If the grouping gives
+    no numbers, the clustering numbers are used whatever their count.
+
+    Parameters
+    ----------
+    ctx
+        Context of the process (image size and log).
+    sources
+        Sources to group by exposure (the solver gives the brightest clean
+        ones, see `SolveProcess.select_solve_sources`).
+    astrom_sources
+        The sources selected for astrometric solving, a subset of sources.
+    numexp
+        Number of exposures.
+    exp_factor
+        How much the exposure times differ (see
+        `SolveProcess.exposure_factor`); scales the magnitudes for
+        clustering.
+
+    Returns
+    -------
+    np.ndarray or None
+        Exposure number of each astrometric source (0 if not numbered), or
+        None if no pattern was found or the numbers fit it poorly.
+
+    """
+
+    ctx.log.write('Finding multi-exposure pattern', level=3, event=31)
+
+    clustered = None
+
+    if have_sklearn:
+        clustered = _cluster_numbers(ctx, astrom_sources, numexp, exp_factor)
+
+        if clustered is not None:
+            if clustered.max() == numexp:
+                return clustered
+
+            ctx.log.write('Clustering found {:d} exposures, not {:d}; grouping '
+                          'the sources by exposure instead'
+                          .format(clustered.max(), numexp), level=4, event=31)
+
+    exp_num = _group_numbers(ctx, sources, astrom_sources, numexp)
+
+    # Numbers for a pattern of another size are better than none
+    if exp_num is None and clustered is not None:
+        ctx.log.write('Using the {:d} exposures found by clustering'
+                      .format(clustered.max()), level=4, event=31)
+        return clustered
+
+    return exp_num
+
+
+def _cluster_numbers(ctx, astrom_sources, numexp, exp_factor):
+    """Exposure numbers from find_cluster_pattern (None if it finds no
+    pattern)."""
+    mag = np.array(astrom_sources['mag_auto'], dtype=float)
+    mag[~np.isfinite(mag)] = 99.   # DBSCAN does not accept NaN
+    coords = np.empty((len(astrom_sources), 3))
+    coords[:, 0] = astrom_sources['x_source']
+    coords[:, 1] = astrom_sources['y_source']
+    dist_peak = find_peak_separation(coords[:, :2])
+    coords[:, 2] = mag * dist_peak * 10. / exp_factor**2
+    return find_cluster_pattern(ctx, coords, dist_peak, numexp)
+
+
+def _group_numbers(ctx, sources, astrom_sources, numexp):
+    """Exposure numbers from grouping sources by exposure (see
+    `_renumber`), or None if too few are numbered or they fit poorly."""
+    x = np.asarray(sources['x_source'], dtype=float)
+    y = np.asarray(sources['y_source'], dtype=float)
+    mag = np.array(sources['mag_auto'], dtype=float)
+    mag[~np.isfinite(mag)] = 99.
+
+    try:
+        found = grouping.find_with_hint(x, y, mag, numexp)
+    except ValueError as e:
+        ctx.log.write('Finding multi-exposure pattern failed: {}'.format(e),
+                      level=2, event=31)
+        return None
+    except Exception as e:
+        # An error in the grouping must not stop the solving
+        ctx.log.write('Grouping the sources by exposure failed with {}: {}'
+                      .format(type(e).__name__, e), level=2, event=31)
+        return None
+
+    n = found.n
+    ctx.log.write('Found a pattern of {:d} images (numexp {:d}); '
+                  'labelled {:d} of {:d} sources'
+                  .format(n, numexp, (found.slot >= 0).sum(), len(found.slot)),
+                  level=4, event=31, double_newline=False)
+
+    # Look up the astrometric sources by source number
+    order = np.argsort(sources['source_num'])
+    ind = order[np.searchsorted(sources['source_num'],
+                                astrom_sources['source_num'], sorter=order)]
+    exp_num = found.slot[ind] + 1
+
+    num_numbered = (exp_num > 0).sum()
+    ctx.log.write('Numbered {:d} of {:d} astrometric sources by exposure'
+                  .format(num_numbered, len(exp_num)), level=4, event=31,
+                  double_newline=False)
+
+    if num_numbered < 10 * n:
+        ctx.log.write('Not enough sources numbered by exposure '
+                      '(<10 per exposure on average)!', level=2, event=31)
+        return None
+
+    # An evenly spaced row read one image along numbers few sources with a
+    # low score; no numbers are better than wrong ones
+    mean_score = found.score[ind][exp_num > 0].mean()
+    if mean_score < 0.5 * (n - 1) and num_numbered < 0.28 * len(exp_num):
+        ctx.log.write('Sources numbered by exposure fit the pattern poorly '
+                      '(mean score {:.2f} of {:d}, {:d} of {:d} astrometric '
+                      'sources numbered)!'.format(mean_score, n - 1,
+                                                  num_numbered, len(exp_num)),
+                      level=2, event=31)
+        return None
+
+    return _renumber(ctx, exp_num, n)
+
+
+def _renumber(ctx, exp_num, n):
+    """Number the n exposures 1, 2, ... in the order the solver should try
+    them, and give 0 to those with fewer than 10 astrometric sources: the
+    solver stops at the first exposure it cannot solve.
+
+    Most sources first, except that an exposure with more than 1.5 times
+    the median count goes last: it probably also holds the sources of an
+    exposure missing from the pattern (one exposure has about 1 times the
+    median, two about 2 times).
+    """
+    counts = np.bincount(exp_num, minlength=n + 1)[1:]
+    keep = np.flatnonzero(counts >= 10)
+    merged = counts[keep] > 1.5 * np.median(counts[keep])
+    keep = keep[np.lexsort((-counts[keep], merged))]
+    renumber = np.zeros(n + 1, dtype=int)
+    renumber[keep + 1] = np.arange(1, len(keep) + 1)
+    ctx.log.write('Astrometric sources per exposure: {}; numbered {:d} '
+                  'exposures, in the order {}'
+                  .format(counts.tolist(), len(keep), (keep + 1).tolist()),
+                  level=4, event=31)
+
+    return renumber[exp_num]
+
+
+def find_cluster_pattern(ctx: ProcessContext, coords: np.ndarray,
+                         dist_peak: float, numexp: int) -> np.ndarray | None:
+    """
+    Find the multi-exposure pattern in coords by clustering, and number the
+    sources by exposure.
 
     Sources are clustered into images of the same star, the clusters give
     the pattern of the exposures (with the scale and rotation across the
@@ -189,8 +346,6 @@ def find_pattern(ctx: ProcessContext, coords: np.ndarray, dist_peak: float,
         None if the pattern was not found.
 
     """
-
-    ctx.log.write('Finding multi-exposure pattern', level=3, event=31)
 
     n, dim = coords.shape
     assert dim == 3
@@ -255,7 +410,7 @@ def _find_star_clusters(ctx, coords, dist_peak, numexp):
 
     if num_accepted_clusters < 5:
         ctx.log.write('Not enough source clusters found (<5)!',
-                      level=2, event=31)
+                      level=4, event=31)
         return None
     else:
         ctx.log.write('Use {:d} source clusters'
@@ -388,8 +543,8 @@ def _exposure_offsets(ctx, xy_local, num_accepted_clusters):
                   double_newline=False)
 
     if num_exp_clusters == 0:
-        ctx.log.write('Finding multi-exposure pattern failed!',
-                      level=2, event=31)
+        ctx.log.write('Finding multi-exposure pattern by clustering failed!',
+                      level=4, event=31)
         return None
 
     # Find cluster centers and sort them
@@ -449,7 +604,7 @@ def _assign_exposures(ctx, coords, xy_mean_exp, fit):
 
     if num_found < 10:
         ctx.log.write('Not enough patterns found (<10)!',
-                      level=2, event=31)
+                      level=4, event=31)
         exp_num = None
 
     return exp_num

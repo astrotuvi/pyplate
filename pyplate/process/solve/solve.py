@@ -21,6 +21,10 @@ try:
 except ImportError:
     from scipy.spatial import KDTree as KDT
 
+# Least number of sources for the multi-exposure pattern search: with fewer,
+# the middle of a large plate has too few pairs of images
+NUM_PATTERN_SOURCES = 3000
+
 
 def select_reference_stars(ctx: ProcessContext, solution: Solution,
                            plate_epoch: float) -> Table:
@@ -106,6 +110,9 @@ class SolveProcess:
         self.astrom_sources = None
         self.exp_numbers = None
 
+        # Sources for the multi-exposure pattern search
+        self.pattern_sources = None
+
         self.plate_solved = False
         self.solutions = []
         self.duplicate_solutions = []
@@ -185,18 +192,11 @@ class SolveProcess:
         self.astrom_sources = self.select_solve_sources(skip_bright,
                                                         exp_factor)
 
-        if self.numexp > 4 and multiexp.have_sklearn:
-            nrows = len(self.astrom_sources)
-            coords = np.empty((nrows, 3))
-            coords[:,0] = self.astrom_sources['x_source']
-            coords[:,1] = self.astrom_sources['y_source']
-            coords[:,2] = 0.
-            dist_peak = multiexp.find_peak_separation(coords[:,:2])
-
-            coords[:,2] = (self.astrom_sources['mag_auto'] * dist_peak * 10.
-                           / exp_factor**2)
-            self.exp_numbers = multiexp.find_pattern(self.ctx, coords,
-                                                     dist_peak, self.numexp)
+        if self.numexp > 4:
+            self.exp_numbers = multiexp.find_pattern(self.ctx,
+                                                     self.pattern_sources,
+                                                     self.astrom_sources,
+                                                     self.numexp, exp_factor)
 
         # Output short-listed star data to FITS file
         xycat = Table()
@@ -268,7 +268,10 @@ class SolveProcess:
         """Select the clean sources in annular bins 1--8 for solving, in
         brightness order, skipping the brightest ones. The number of
         sources grows with the source density, the number of exposures and
-        exp_factor."""
+        exp_factor.
+
+        The first NUM_PATTERN_SOURCES (at least) of the same order are kept
+        in pattern_sources for the multi-exposure pattern search."""
 
         # By default, use 1000 sources for solving
         num_keep = 1000
@@ -287,8 +290,11 @@ class SolveProcess:
 
         indclean = np.where(bclean & (self.sources['annular_bin'] <= 8))[0]
         sb = skip_bright
-        indsort = np.argsort(self.sources[indclean]['mag_auto'])[sb:sb+num_keep]
-        indsel = indclean[indsort]
+        indsort = np.argsort(self.sources[indclean]['mag_auto'])[sb:]
+        indorder = indclean[indsort]
+        num_pattern = max(num_keep, NUM_PATTERN_SOURCES)
+        self.pattern_sources = self.sources[indorder[:num_pattern]]
+        indsel = indorder[:num_keep]
         nrows = len(indsel)
 
         self.ctx.log.write('Selected {:d} stars for astrometric solving'.format(nrows),
@@ -687,6 +693,8 @@ class SolveProcess:
         xr,yr = w.all_world2pix(astref_table['ra'], astref_table['dec'], 1,
                                 quiet=True)
         coords_ref = np.vstack((xr, yr)).T
+        # The WCS gives NaN for stars it cannot place; KDT rejects NaN
+        coords_ref = coords_ref[np.isfinite(coords_ref).all(axis=1)]
         coords_plate = np.vstack((self.astrom_sources['x_source'],
                                   self.astrom_sources['y_source'])).T
         kdt = KDT(coords_ref)
@@ -1002,6 +1010,7 @@ class SolveProcess:
                                 astref_table['dec'], 1)
 
         coords_ref_sol = np.vstack((xr, yr)).T
+        coords_ref_sol = coords_ref_sol[np.isfinite(coords_ref_sol).all(axis=1)]
 
         if scamp_ndeg > 5:
             tolerance = ((5. * solution.scamp_sigma_mean / solution.pixel_scale)
