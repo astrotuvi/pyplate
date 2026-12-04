@@ -93,7 +93,7 @@ The version string lives in `pyplate/_version.py`; `pyproject.toml` reads it via
 
 ## Architecture
 
-The package is being redesigned in steps (DESIGN.md, section 8; `tests/ver4` holds the output of the old code that the new code is compared with). Configuration is a TOML file read by `pyplate.config.load_config()` into frozen dataclasses (`Config` with one dataclass per section); every key is validated. See `docs/configuration.rst` and `tests/data/my_archive.toml`.
+The package is being redesigned in steps (DESIGN.md, section 8; `tests/ver4` holds the output of the old code that the new code is compared with). The designs of single topics are in `design/` (listed at the top of DESIGN.md). Configuration is a TOML file read by `pyplate.config.load_config()` into frozen dataclasses (`Config` with one dataclass per section); every key is validated. See `docs/configuration.rst` and `tests/data/my_archive.toml`.
 
 - **`config/`**: `sections.py` (the dataclasses), `loader.py` (TOML → `Config`, key and type checks), `ini2toml.py` (converts old INI configurations).
 - **`metadata/`**: record classes (`Archive`, `Plate`, `Exposure`, `SubExposure`, `Scan`, `Preview`, `Logbook`, `Logpage`), dataclasses whose fields are exactly the columns of their DR5 tables (`DbRecord.to_row()`/`from_row()`), plus related records (`plate.exposures`, `plate.scans`, ...). `ArchiveReader` reads WFPDB and CSV files (and the scan FITS file) into them; `Plate.compute_values()` computes UT/JD/HJD and ICRS coordinates per exposure (`timeutils.py`). `PlateHeader.from_metadata()` builds the FITS header from the keyword table in `header.py`.

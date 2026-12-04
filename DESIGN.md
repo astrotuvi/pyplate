@@ -5,6 +5,11 @@ records the decisions taken, the target package structure, the order of work
 and how each step is verified. Section 10 lists developments that are planned
 but deliberately left out of the design for now.
 
+The designs of single topics are in the `design/` folder:
+
+- [design/solving.md](design/solving.md): proposed solver for plates with
+  several exposures, fragments or fields (not implemented yet).
+
 Terms used:
 
 - **DDL** (Data Definition Language): SQL statements that define the database
