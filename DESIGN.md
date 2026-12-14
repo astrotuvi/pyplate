@@ -9,6 +9,9 @@ The designs of single topics are in the `design/` folder:
 
 - [design/solving.md](design/solving.md): proposed solver for plates with
   several exposures, fragments or fields (not implemented yet).
+- [design/astrometry_magterm.md](design/astrometry_magterm.md): proposed
+  correction of the source positions for a magnitude equation (not
+  implemented yet).
 
 Terms used:
 
