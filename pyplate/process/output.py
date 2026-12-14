@@ -11,7 +11,7 @@ import numpy as np
 from ..database.database import PlateDB
 from .photometry import PhotCalibCurve
 from .process import PlateProcess
-from .solve import ScannerPattern
+from .solve import AstromMagterm, ScannerPattern
 
 
 def _result_ids(proc: PlateProcess) -> dict[str, int] | None:
@@ -76,6 +76,11 @@ def write_solution(db: PlateDB, proc: PlateProcess) -> None:
         for row in solution_set.pattern_table:
             pattern = ScannerPattern(**{c: row[c] for c in row.colnames})
             db.write_scanner_pattern(pattern.to_row(), **kw)
+
+    if solution_set.magterm_table is not None:
+        for row in solution_set.magterm_table:
+            coeff = AstromMagterm(**{c: row[c] for c in row.colnames})
+            db.write_astrom_magterm(coeff.to_row(), **kw)
 
 
 def write_calibration(db: PlateDB, proc: PlateProcess) -> None:

@@ -30,6 +30,8 @@ DROP TABLE IF EXISTS applause_dr5.solution_healpix;
 
 DROP TABLE IF EXISTS applause_dr5.scanner_pattern;
 
+DROP TABLE IF EXISTS applause_dr5.astrom_magterm;
+
 DROP TABLE IF EXISTS applause_dr5.phot_calib;
 
 DROP TABLE IF EXISTS applause_dr5.phot_calib_curve;

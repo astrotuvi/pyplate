@@ -715,6 +715,10 @@ class PlateProcess:
             if solution.pattern_ratio is not None:
                 self.sources.apply_scanner_pattern(solution)
 
+            # Apply the magnitude term to source coordinates
+            if solution.magterm_applied:
+                self.sources.apply_magnitude_term(solution)
+
             self.update_process(solved=1,
                                 num_solutions=solution.num_solutions,
                                 pattern_ratio=solution.pattern_ratio)

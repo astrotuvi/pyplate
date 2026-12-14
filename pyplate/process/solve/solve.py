@@ -13,7 +13,7 @@ from astropy.table import Table
 from ..context import ProcessContext
 from ..crossmatch.pairs import crossmatch_cartesian
 from ..sources import SourceTable
-from . import anet, multiexp, scamp
+from . import anet, magterm, multiexp, refcat, scamp
 from .solution import Solution, SolutionSet, valid_wcs_header
 
 try:
@@ -27,10 +27,17 @@ NUM_PATTERN_SOURCES = 3000
 
 
 def select_reference_stars(ctx: ProcessContext, solution: Solution,
-                           plate_epoch: float) -> Table:
+                           plate_epoch: float,
+                           gmag_max: float = 12.) -> Table:
     """
     Get astrometric reference stars inside the image of a solution, at the
-    plate epoch, from ``gaiaedr3_pyplate.fits`` in ``[Files] gaia_dir``.
+    plate epoch, from the reference catalogue (Gaia DR4, :mod:`.refcat`)
+    in ``[Files] gaia_dir``.
+
+    Parameters
+    ----------
+    gmag_max
+        Select only stars brighter than this G magnitude.
 
     Returns
     -------
@@ -39,17 +46,18 @@ def select_reference_stars(ctx: ProcessContext, solution: Solution,
 
     """
 
-    # Read the Gaia EDR3 catalogue
-    fn_gaia = os.path.join(ctx.cfg.files.gaia_dir, 'gaiaedr3_pyplate.fits')
-
-    tab = Table.read(fn_gaia)
+    # Read the stars around the solution from the Gaia DR4 catalogue
+    fn_gaia = refcat.refcat_path(ctx.cfg.files.gaia_dir)
+    ref_epoch = refcat.reference_epoch(fn_gaia)
+    tab = refcat.read_stars(fn_gaia, solution.ra_icrs, solution.dec_icrs,
+                            solution.half_diag.to(u.deg).value, gmag_max)
 
     # Calculate RA and Dec for the plate epoch
-    ra_ref = (tab['ra'] + (plate_epoch - 2016.0) * tab['pmra']
+    ra_ref = (tab['ra'] + (plate_epoch - ref_epoch) * tab['pmra']
               / np.cos(tab['dec'] * np.pi / 180.) / 3600000.)
-    dec_ref = (tab['dec'] + (plate_epoch - 2016.0)
+    dec_ref = (tab['dec'] + (plate_epoch - ref_epoch)
                * tab['pmdec'] / 3600000.)
-    catalog = SkyCoord(ra_ref, dec_ref, frame='icrs')
+    catalog = SkyCoord(ra_ref, dec_ref, unit=u.deg, frame='icrs')
 
     # Query stars around the plate center
     c = SkyCoord(solution.ra_icrs * u.deg,
@@ -67,7 +75,7 @@ def select_reference_stars(ctx: ProcessContext, solution: Solution,
     ind_ref = ind[mask_inside]
 
     numref = mask_inside.sum()
-    ctx.log.write('Fetched {:d} entries from Gaia EDR3'
+    ctx.log.write('Fetched {:d} entries from Gaia DR4'
                   ''.format(numref))
 
     # Construct table for return
@@ -122,6 +130,8 @@ class SolveProcess:
         self.pattern_y = None
         self.pattern_ratio = None
         self.pattern_table = None
+        self.magterm_fit = None
+        self.magterm_rms = None
 
     @property
     def numexp(self) -> int:
@@ -242,6 +252,9 @@ class SolveProcess:
         if self.plate_solved:
             self.improve_solutions(distort=3)
             self.improve_solutions()
+
+            if self.ctx.cfg.solve.magnitude_term:
+                self.fit_magnitude_term()
 
         return self.solution_set()
 
@@ -380,6 +393,25 @@ class SolveProcess:
 
             # Calculate solutions centroid
             solution_set.calculate_centroid()
+
+        if self.magterm_fit is not None:
+            res = self.magterm_fit
+            solution_set.magterm = res.term
+            solution_set.magterm_table = res.term.table()
+            solution_set.magterm_applied = res.applied
+            solution_set.magterm_num_matches = res.num_matches
+            solution_set.magterm_mag_min = res.term.mag_min
+            solution_set.magterm_mag_max = res.term.mag_max
+            solution_set.magterm_mag_ref = res.term.mag_ref
+            solution_set.magterm_score_bright_before = res.score_bright_before
+            solution_set.magterm_score_bright_after = res.score_bright_after
+            solution_set.magterm_score_faint_before = res.score_faint_before
+            solution_set.magterm_score_faint_after = res.score_faint_after
+            solution_set.magterm_rms = self.magterm_rms
+            solution_set.magterm_center_x = res.center_x
+            solution_set.magterm_center_y = res.center_y
+            solution_set.magterm_center_xerr = res.center_xerr
+            solution_set.magterm_center_yerr = res.center_yerr
 
         return solution_set
 
@@ -813,6 +845,140 @@ class SolveProcess:
 
         # Increase iteration count
         self.num_iterations += 1
+
+    def fit_magnitude_term(self) -> None:
+        """
+        Fit the magnitude term of the source positions (:mod:`.magterm`)
+        to the stars of the reference catalogue down to G = 15, and if it
+        is to be applied, refine each solution once more with SCAMP on the
+        corrected positions, with these stars as references.
+
+        The source table itself is corrected afterwards
+        (:meth:`SourceTable.apply_magnitude_term`).
+
+        """
+        log = self.ctx.log
+        log.write('Fitting the magnitude term of the source positions',
+                  level=3, event=33)
+
+        isolated = self._isolated_sources()
+
+        if isolated is None:
+            return
+
+        coords_plate, ind_sources = isolated
+        coords_plate = self._pattern_corrected(coords_plate)
+
+        # Reference stars to G = 15 of all solutions in pixels; those with
+        # another reference star within 5 pixels, in their own solution or
+        # in another, are left out
+        ref_tables = []
+        xy_ref, sol_ref, gmag_ref = [], [], []
+
+        for i, solution in enumerate(self.solutions):
+            tab = select_reference_stars(self.ctx, solution, self.plate_epoch,
+                                         gmag_max=refcat.GMAG_LIMIT)
+            ref_tables.append(tab)
+            xr, yr = wcs.WCS(solution.header_wcs).all_world2pix(
+                tab['ra'], tab['dec'], 1, quiet=True)
+            xy_ref.append(np.column_stack((xr, yr)))
+            sol_ref.append(np.full(len(tab), i))
+            gmag_ref.append(np.asarray(tab['mag'], dtype=float))
+
+        xy_ref = np.concatenate(xy_ref)
+        sol_ref = np.concatenate(sol_ref)
+        gmag_ref = np.concatenate(gmag_ref)
+        m = np.isfinite(xy_ref).all(axis=1)
+        xy_ref, sol_ref, gmag_ref = xy_ref[m], sol_ref[m], gmag_ref[m]
+
+        if len(xy_ref) < magterm.MIN_MATCHES:
+            log.write('Too few reference stars for the magnitude term: {:d}'
+                      .format(len(xy_ref)), level=4, event=33)
+            return
+
+        ds, _ = KDT(xy_ref).query(xy_ref, k=2)
+        m = ds[:,1] > 5
+        xy_ref, sol_ref, gmag_ref = xy_ref[m], sol_ref[m], gmag_ref[m]
+
+        # Match each reference star with the nearest source within 3 pixels
+        ds, ind = KDT(coords_plate).query(xy_ref, k=1)
+        m = ds <= 3.
+        isrc = ind[m]
+        xy_src = coords_plate[isrc]
+        mag = np.asarray(self.sources['mag_auto'][ind_sources[isrc]],
+                         dtype=float)
+        res = magterm.fit(xy_src[:,0], xy_src[:,1], mag, gmag_ref[m],
+                          sol_ref[m], xy_src[:,0] - xy_ref[m,0],
+                          xy_src[:,1] - xy_ref[m,1], len(self.solutions),
+                          self.ctx.imwidth, self.ctx.imheight)
+
+        if res is None:
+            log.write('Too few matches for the magnitude term: {:d}'
+                      .format(m.sum()), level=4, event=33)
+            return
+
+        self.magterm_fit = res
+
+        # Size of the correction over the clean sources
+        clean = self.sources['flag_clean'] == 1
+        xy_clean = self._pattern_corrected(np.column_stack(
+            (self.sources['x_source'][clean], self.sources['y_source'][clean])))
+        dx, dy = res.term.correction(xy_clean[:,0], xy_clean[:,1],
+                                     self.sources['mag_auto'][clean])
+        self.magterm_rms = float(np.sqrt(np.mean(dx**2 + dy**2)))
+
+        log.write('Magnitude term: {:d} matches, mag_auto range {:.2f} to '
+                  '{:.2f}, reference {:.2f}; held-out cell score of bright '
+                  'stars {:.3f} -> {:.3f} px, of faint stars {:.3f} -> '
+                  '{:.3f} px; rms correction {:.3f} px; radial centre '
+                  '{:.0f} +- {:.0f}, {:.0f} +- {:.0f} px'
+                  .format(res.num_matches, res.term.mag_min,
+                          res.term.mag_max, res.term.mag_ref,
+                          res.score_bright_before, res.score_bright_after,
+                          res.score_faint_before, res.score_faint_after,
+                          self.magterm_rms, res.center_x, res.center_xerr,
+                          res.center_y, res.center_yerr),
+                  level=4, event=33)
+
+        if not res.applied:
+            log.write('Magnitude term not applied', level=4, event=33)
+            return
+
+        log.write('Magnitude term applied; refining the solutions on the '
+                  'corrected positions', level=4, event=33)
+
+        # Refine each solution with SCAMP on the corrected positions of the
+        # matched sources, with the stars to G = 15 as references
+        isrc = np.unique(isrc)
+        xy_src = coords_plate[isrc]
+        dx, dy = res.term.correction(
+            xy_src[:,0], xy_src[:,1], self.sources['mag_auto'][ind_sources[isrc]])
+        coords_corrected = xy_src - np.column_stack((dx, dy))
+
+        for i in range(len(self.solutions)):
+            self.astref_tables[i] = ref_tables[i]
+            basefn_solution = '{}-{:02d}'.format(self.ctx.basefn, i+1)
+            scamp.write_reference_catalog(self.ctx, ref_tables[i],
+                                          basefn_solution)
+            self._improve_solution(i, coords_corrected, ind_sources[isrc],
+                                   self.ctx.cfg.solve.distort)
+
+        self.num_iterations += 1
+
+    def _pattern_corrected(self, coords: np.ndarray) -> np.ndarray:
+        """Pixel coordinates corrected for the scanner pattern, as
+        :meth:`SourceTable.apply_scanner_pattern` corrects the sources."""
+        coords = np.array(coords, dtype=float)
+
+        if self.pattern_ratio is None:
+            return coords
+
+        if self.pattern_ratio > 1.5:
+            coords[:,1] = coords[:,1] - self.pattern_y(coords[:,1])
+        elif self.pattern_ratio < 2./3.:
+            coords[:,0] = coords[:,0] - self.pattern_x(coords[:,0])
+
+        return coords
 
     def _isolated_reference_stars(self):
         """Pixel coordinates of the reference stars of all solutions that

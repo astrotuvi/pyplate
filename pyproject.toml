@@ -27,6 +27,7 @@ dependencies = [
     "scikit-learn",
     "statsmodels",
     "healpy",
+    "pyarrow",
     "astroquery",
     "pyvo",
     "ephem",

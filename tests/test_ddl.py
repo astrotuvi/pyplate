@@ -120,7 +120,38 @@ def test_dr5_is_dr4_plus_changes():
     source = schema['source']
     source.indexes = [i for i in source.indexes if i.name != 'exposure_ind']
 
+    # The magnitude term of the source positions
+    # (design/astrometry_magterm.md): columns of solution_set and the
+    # table astrom_magterm after scanner_pattern
+    magterm_columns = [
+        ('magterm_applied', 'bool'), ('magterm_num_matches', 'int'),
+        ('magterm_mag_min', 'real'), ('magterm_mag_max', 'real'),
+        ('magterm_mag_ref', 'real'), ('magterm_score_bright_before', 'real'),
+        ('magterm_score_bright_after', 'real'),
+        ('magterm_score_faint_before', 'real'),
+        ('magterm_score_faint_after', 'real'), ('magterm_rms', 'real'),
+        ('magterm_center_x', 'real'), ('magterm_center_y', 'real'),
+        ('magterm_center_xerr', 'real'), ('magterm_center_yerr', 'real')]
+    solution_set = schema['solution_set']
+    pos = solution_set.column_names.index('header_wcs') + 1
+    solution_set.columns[pos:pos] = [Column(name=n, type=t)
+                                     for n, t in magterm_columns]
+
     dr5 = load_schema('applause_dr5.yaml')
+    magterm = dr5['astrom_magterm']
+    assert [c for c in magterm.column_names if not c.startswith('timestamp')] \
+        == ['magterm_id', 'solutionset_id', 'process_id', 'scan_id',
+            'plate_id', 'archive_id', 'axis', 'pos_term', 'mag_order', 'coeff']
+    tables = {}
+
+    for name, table in schema.tables.items():
+        tables[name] = table
+
+        if name == 'scanner_pattern':
+            tables['astrom_magterm'] = magterm
+
+    schema.tables = tables
+
     assert list(dr5.tables) == list(schema.tables)
     assert dr5 == schema
 

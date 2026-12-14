@@ -97,7 +97,10 @@ The metadata keys are the column names of the database tables (see
     WFPDB files ``wfpdb_maindata``, ``wfpdb_quality``, ``wfpdb_notes``,
     ``wfpdb_observer``; the image directories ``fits_dir``, ``tiff_dir``,
     ``preview_dir``, ``logpage_dir``, ``cover_dir``; the catalogue
-    directories ``index_dir`` and ``gaia_dir``. Output directories:
+    directories ``index_dir`` and ``gaia_dir`` (``gaia_dir`` holds the
+    astrometric reference catalogue ``gaiadr4_g15.parquet``, Gaia DR4 stars
+    with G < 15, built with ``pyplate.process.solve.refcat.build_catalog``).
+    Output directories:
     ``work_dir``, ``write_log_dir``, ``write_header_dir``,
     ``write_fits_dir``, ``write_wedge_dir``, ``write_wcs_dir``,
     ``write_source_dir``, ``write_phot_dir``, ``write_db_source_dir``,
@@ -199,7 +202,9 @@ Processing
     ``use_psf``, ``psf_threshold_sigma``, ``psf_model_sigma``,
     ``min_model_sources``, ``max_model_sources``, ``circular_film``.
     Astrometry: ``plate_epoch``, ``sip``, ``skip_bright``, ``distort``,
-    ``allow_force``, ``repeat_find``. Crossmatch: ``crossmatch_radius``,
+    ``allow_force``, ``repeat_find``, ``magnitude_term`` (correct the
+    source positions for a magnitude equation, design/astrometry_magterm.md;
+    default on). Crossmatch: ``crossmatch_radius``,
     ``crossmatch_nsigma``, ``crossmatch_nlogarea``, ``crossmatch_maxradius``.
 
 ``[Catalog]``

@@ -338,6 +338,20 @@ CREATE TABLE applause_dr5.solution_set (
     source_density       FLOAT,
     max_separation       FLOAT,
     header_wcs           TEXT,
+    magterm_applied      TINYINT(1),
+    magterm_num_matches  INT,
+    magterm_mag_min      FLOAT,
+    magterm_mag_max      FLOAT,
+    magterm_mag_ref      FLOAT,
+    magterm_score_bright_before FLOAT,
+    magterm_score_bright_after FLOAT,
+    magterm_score_faint_before FLOAT,
+    magterm_score_faint_after FLOAT,
+    magterm_rms          FLOAT,
+    magterm_center_x     FLOAT,
+    magterm_center_y     FLOAT,
+    magterm_center_xerr  FLOAT,
+    magterm_center_yerr  FLOAT,
     timestamp_insert     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     timestamp_update     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=Aria CHARACTER SET=utf8 COLLATE=utf8_unicode_ci;
@@ -415,6 +429,21 @@ CREATE TABLE applause_dr5.scanner_pattern (
     coord                FLOAT,
     shift                FLOAT,
     extrapolated         TINYINT(1),
+    timestamp_insert     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    timestamp_update     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=Aria CHARACTER SET=utf8 COLLATE=utf8_unicode_ci;
+
+CREATE TABLE applause_dr5.astrom_magterm (
+    magterm_id           INT UNSIGNED NOT NULL PRIMARY KEY AUTO_INCREMENT,
+    solutionset_id       INT UNSIGNED NOT NULL,
+    process_id           INT UNSIGNED NOT NULL,
+    scan_id              INT UNSIGNED NOT NULL,
+    plate_id             INT UNSIGNED NOT NULL,
+    archive_id           INT UNSIGNED NOT NULL,
+    axis                 TINYINT,
+    pos_term             TINYINT,
+    mag_order            TINYINT,
+    coeff                FLOAT,
     timestamp_insert     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     timestamp_update     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=Aria CHARACTER SET=utf8 COLLATE=utf8_unicode_ci;

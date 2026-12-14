@@ -1,9 +1,11 @@
 # Magnitude term in the astrometric solution
 
-This document proposes a correction of the source positions for a magnitude
+This document describes a correction of the source positions for a magnitude
 equation: a shift of the measured position that depends on the brightness of
-the star and varies across the plate. It is a proposal: nothing here is
-implemented yet. It complements [DESIGN.md](../DESIGN.md), which describes the
+the star and varies across the plate. It is implemented in
+`solve/magterm.py` and `solve/refcat.py`; the decision thresholds (section 5)
+are starting values, to be set on a wider test set (section 9). It
+complements [DESIGN.md](../DESIGN.md), which describes the
 current `solve/` package (6.4), and [solving.md](solving.md).
 
 ## 1. The problem
@@ -136,8 +138,10 @@ r(x, y, m) = P_s(u, v) + sum_{k=1..3} (a_k + b_k u + c_k v) L_k(w)
   the solution takes up; it is fitted but not applied;
 - the magnitude part (9 coefficients per axis) is shared by all solutions.
 
-The fit is a linear least-squares fit with 3 sigma clipping. Each source is
-matched within 3 px first, then within max(3 sigma, 2 px).
+The fit is a linear least-squares fit with 3 sigma clipping. Each reference
+star is matched with the nearest source within 3 px; as both are isolated
+(no neighbour within 5 px), a match is unambiguous, and the clipping removes
+the wrong ones.
 
 The correction applied to a source is the magnitude part at its `w` minus
 the magnitude part at `w0`, the scaled median `mag_auto` of the matches:
@@ -278,24 +282,46 @@ close to zero.
 
 ## 6. Place in the code
 
-- `SolveProcess.solve_plate()` keeps its current flow: `improve_solutions(
-  distort=3)`, then `improve_solutions()`.
-- `PlateProcess.solve_plate()` applies the scanner pattern to the sources as
-  now, then calls a new `SolveProcess.fit_magnitude_term()`, which reads
-  the G < 15 stars of each solution from the local catalogue (section 4).
-- The term is fitted on the pattern-corrected positions. The scanner
-  pattern is not refitted after the correction.
-- If the term is applied, `SourceTable.apply_magnitude_term(solution_set)`
-  corrects `x_source`, `y_source`, as `apply_scanner_pattern()` does. Each
-  solution is then refined once with SCAMP (`refine_solution()`) on the
-  corrected positions, with the G < 15 stars as references.
+- `SolveProcess.solve_plate()` keeps its flow, `improve_solutions(
+  distort=3)`, then `improve_solutions()`, and then calls
+  `fit_magnitude_term()`, which reads the G < 15 stars of each solution from
+  the reference catalogue (section 4).
+- The term is fitted on the positions corrected for the scanner pattern of
+  `improve_solutions()`. The scanner pattern is not refitted after the
+  correction.
+- If the term is applied, each solution is refined once more with SCAMP
+  (`_improve_solution()`, as in `improve_solutions()`) on the corrected
+  positions of the matched sources, with the G < 15 stars as references;
+  they also replace the reference stars of the solution.
 - The result goes into `SolutionSet` (coefficients and diagnostics, section
-  7).
+  7). `PlateProcess.solve_plate()` applies the scanner pattern to the
+  sources as before, and then, if the term was applied,
+  `SourceTable.apply_magnitude_term()` corrects `x_source`, `y_source`.
 - A `[Solve]` switch `magnitude_term` (default on) turns the step off; the
-  thresholds are module constants, like `NUM_PATTERN_SOURCES`.
+  thresholds are constants of `magterm.py` (`MIN_MATCHES` = 500,
+  `MIN_GAIN_BRIGHT` = 0.03 px, `MAX_LOSS_FAINT` = 0.02 px).
 - Log messages use event 33 (improving the solutions), so no event number
   changes. The log records the decision and the scores; the radial centre is
   logged as a diagnostic, but not used.
+
+### 6.1 First run
+
+HS01546_x (section 1), `PlateProcess.solve_plate()` on the sources of an
+earlier extraction, with a local test catalogue (the G < 12 stars of
+`gaiaedr3_pyplate.fits` moved to J2017.5, with the DR4 stars to G = 15 in
+the field of the plate). Cell score of the final source positions and WCS
+against all Gaia DR4 stars to G = 18 (stars with G >= 15 were not used in
+the fit), G < 12 / 12-15 / 15-16 / 16-17 / 17-18:
+
+| `magnitude_term` | Cell score (px) |
+|---|---|
+| off (references to G = 12) | 0.18 / 0.31 / 0.40 / 0.42 / 0.43 |
+| on (applied, 5750 matches) | 0.22 / 0.18 / 0.19 / 0.18 / 0.20 |
+
+The faint stars are half as far off, the bright stars 0.04 px further. The
+decision compares the fits with and without the magnitude part on the same
+G < 15 references, not with the solution to G = 12; a plate where the term
+is applied therefore always moves to the deeper references.
 
 ## 7. What to record
 
@@ -311,7 +337,7 @@ correction of any source:
 |---|---|---|
 | `magterm_id` | serial | key |
 | `solutionset_id`, `process_id`, `scan_id`, `plate_id`, `archive_id` | int | as in `scanner_pattern` |
-| `axis` | bool | x or y, as in `scanner_pattern` |
+| `axis` | tinyint | 1: x, 2: y |
 | `pos_term` | tinyint | 0: constant, 1: `u`, 2: `v` |
 | `mag_order` | tinyint | `k` of `L_k` (1 to 3) |
 | `coeff` | real | coefficient in pixels |
@@ -338,11 +364,13 @@ database. Comparing plates is not possible during processing.
 
 - `source`: no new columns. `x_source`, `y_source` include the correction;
   `x_image`, `y_image` and `x_psf`, `y_psf` stay as measured. The column
-  descriptions of `x_source`, `y_source` say so.
+  descriptions of `x_source`, `y_source` will say so, when the descriptions
+  are added to `applause_dr5.yaml` (DESIGN.md, decision 14).
 - `solution.header_wcs` and `solution_set.header_wcs`: the WCS gives correct
   positions only for stars at `magterm_mag_ref`. For other stars, the
   correction (7.1) has to be applied to the pixel position first. This goes
-  into the column descriptions and the user documentation.
+  into the column descriptions (when they are added) and the user
+  documentation.
 
 ## 8. Out of scope
 

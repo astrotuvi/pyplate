@@ -1,7 +1,10 @@
 import os
 import subprocess as sp
 import numpy as np
-from astropy.table import Table, vstack
+import pyarrow.parquet as pq
+from astropy.table import Table
+
+from .solve import refcat
 
 
 class AstrometryNetIndex:
@@ -19,44 +22,12 @@ class AstrometryNetIndex:
 
     def query_gaia(self):
         """
-        Query Gaia EDR3 catalogue for bright stars (G < 12) and 
-        store results in a FITS file.
+        Build the astrometric reference catalogue (Gaia DR4, G < 15) in
+        the index directory, from which the indexes are made.
 
         """
 
-        from astroquery.gaia import Gaia
-
-        gaia_dir = self.index_dir
-
-        # Query in two parts to overcome the 3-million-row limit
-        query = ('SELECT ra,dec,pmra,pmdec,phot_g_mean_mag,'
-                 'phot_bp_mean_mag,phot_rp_mean_mag '
-                 'FROM gaiaedr3.gaia_source '
-                 'WHERE phot_g_mean_mag<11.5 '
-                 'AND astrometric_params_solved=31')
-        fn_tab1 = os.path.join(gaia_dir, 'gaiaedr3_pyplate_1.fits')
-        job = Gaia.launch_job_async(query, output_file=fn_tab1, 
-                                    output_format='fits', dump_to_file=True)
-
-        query = ('SELECT ra,dec,pmra,pmdec,phot_g_mean_mag,'
-                 'phot_bp_mean_mag,phot_rp_mean_mag '
-                 'FROM gaiaedr3.gaia_source '
-                 'WHERE phot_g_mean_mag BETWEEN 11.5 AND 12 '
-                 'AND astrometric_params_solved=31')
-        fn_tab2 = os.path.join(gaia_dir, 'gaiaedr3_pyplate_2.fits')
-        job = Gaia.launch_job_async(query, output_file=fn_tab2, 
-                                    output_format='fits', dump_to_file=True)
-
-        # Read two tables and concatenate them
-        tab1 = Table.read(fn_tab1)
-        tab2 = Table.read(fn_tab2)
-        tab = vstack([tab1, tab2], join_type='exact')
-        fn_tab = os.path.join(gaia_dir, 'gaiaedr3_pyplate.fits')
-        tab.write(fn_tab, format='fits', overwrite=True)
-
-        # Remove partial tables
-        os.remove(fn_tab1)
-        os.remove(fn_tab2)
+        refcat.build_catalog(refcat.refcat_path(self.index_dir))
 
     def create_index_year(self, year, max_scale=None, min_scale=None,
                           sort_by='Gmag'):
@@ -82,17 +53,20 @@ class AstrometryNetIndex:
         if sort_by != 'Gmag' and sort_by != 'BPmag' and sort_by != 'RPmag':
             sort_by = 'Gmag'
 
-        fn_gaia = os.path.join(self.index_dir, 'gaiaedr3_pyplate.fits')
-        gaia_tab = Table.read(fn_gaia)
+        # Stars to G = 12 of the reference catalogue
+        fn_gaia = refcat.refcat_path(self.index_dir)
+        ref_epoch = refcat.reference_epoch(fn_gaia)
+        gaia_tab = Table(pq.read_table(
+            fn_gaia, filters=[('phot_g_mean_mag', '<', 12.)]).to_pandas())
 
         year_tab = Table()
         year_tab['RA'] = (gaia_tab['ra'] 
-                          + (year - 2016.0 + 0.5)
+                          + (year - ref_epoch + 0.5)
                           * gaia_tab['pmra'] 
                           / np.cos(gaia_tab['dec'] * np.pi / 180.) 
                           / 3600000.)
         year_tab['Dec'] = (gaia_tab['dec']
-                           + (year - 2016.0 + 0.5)
+                           + (year - ref_epoch + 0.5)
                            * gaia_tab['pmdec'] / 3600000.)
 
         if sort_by == 'Gmag':
@@ -103,7 +77,7 @@ class AstrometryNetIndex:
             year_tab['RPmag'] = gaia_tab['phot_rp_mean_mag']
 
         fn_year = os.path.join(self.index_dir, 
-                               'gaiaedr3_{:d}.fits'.format(year))
+                               'gaiadr4_{:d}.fits'.format(year))
         year_tab.write(fn_year, format='fits', overwrite=True)
 
         year_index_dir = os.path.join(self.index_dir, 

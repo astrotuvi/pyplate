@@ -411,6 +411,20 @@ tables:
   - {name: source_density, type: real}
   - {name: max_separation, type: real}
   - {name: header_wcs, type: text}
+  - {name: magterm_applied, type: bool}
+  - {name: magterm_num_matches, type: int}
+  - {name: magterm_mag_min, type: real}
+  - {name: magterm_mag_max, type: real}
+  - {name: magterm_mag_ref, type: real}
+  - {name: magterm_score_bright_before, type: real}
+  - {name: magterm_score_bright_after, type: real}
+  - {name: magterm_score_faint_before, type: real}
+  - {name: magterm_score_faint_after, type: real}
+  - {name: magterm_rms, type: real}
+  - {name: magterm_center_x, type: real}
+  - {name: magterm_center_y, type: real}
+  - {name: magterm_center_xerr, type: real}
+  - {name: magterm_center_yerr, type: real}
   indexes:
   - {name: process_ind, columns: [process_id]}
   - {name: scan_ind, columns: [scan_id]}
@@ -510,6 +524,28 @@ tables:
   - {name: shift, type: real}
   - {name: extrapolated, type: bool}
   indexes:
+  - {name: process_ind, columns: [process_id]}
+  - {name: scan_ind, columns: [scan_id]}
+  - {name: plate_ind, columns: [plate_id]}
+  - {name: archive_ind, columns: [archive_id]}
+
+- name: astrom_magterm
+  timestamps: true
+  primary_key: [magterm_id]
+  primary_key_name: magterm_pky
+  columns:
+  - {name: magterm_id, type: serial}
+  - {name: solutionset_id, type: int, unsigned: true, null: false, pgsql: "integer"}
+  - {name: process_id, type: int, unsigned: true, null: false, pgsql: "integer"}
+  - {name: scan_id, type: int, unsigned: true, null: false, pgsql: "integer"}
+  - {name: plate_id, type: int, unsigned: true, null: false, pgsql: "integer"}
+  - {name: archive_id, type: int, unsigned: true, null: false, pgsql: "integer"}
+  - {name: axis, type: tinyint}
+  - {name: pos_term, type: tinyint}
+  - {name: mag_order, type: tinyint}
+  - {name: coeff, type: real}
+  indexes:
+  - {name: solutionset_ind, columns: [solutionset_id]}
   - {name: process_ind, columns: [process_id]}
   - {name: scan_ind, columns: [scan_id]}
   - {name: plate_ind, columns: [plate_id]}

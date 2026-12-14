@@ -1,5 +1,6 @@
 """Astrometric solving: SolveProcess and its results."""
-from .solution import ScannerPattern, Solution, SolutionSet
+from .solution import AstromMagterm, ScannerPattern, Solution, SolutionSet
 from .solve import SolveProcess
 
-__all__ = ['ScannerPattern', 'Solution', 'SolutionSet', 'SolveProcess']
+__all__ = ['AstromMagterm', 'ScannerPattern', 'Solution', 'SolutionSet',
+           'SolveProcess']

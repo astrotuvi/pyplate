@@ -130,6 +130,16 @@ DROP INDEX IF EXISTS applause_dr5.scanner_pattern_plate_ind;
 
 DROP INDEX IF EXISTS applause_dr5.scanner_pattern_archive_ind;
 
+DROP INDEX IF EXISTS applause_dr5.astrom_magterm_solutionset_ind;
+
+DROP INDEX IF EXISTS applause_dr5.astrom_magterm_process_ind;
+
+DROP INDEX IF EXISTS applause_dr5.astrom_magterm_scan_ind;
+
+DROP INDEX IF EXISTS applause_dr5.astrom_magterm_plate_ind;
+
+DROP INDEX IF EXISTS applause_dr5.astrom_magterm_archive_ind;
+
 DROP INDEX IF EXISTS applause_dr5.phot_calib_process_ind;
 
 DROP INDEX IF EXISTS applause_dr5.phot_calib_scan_ind;

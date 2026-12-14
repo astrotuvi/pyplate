@@ -212,6 +212,7 @@ class SolveConfig:
     distort: int = 3
     allow_force: bool = False
     repeat_find: bool = True
+    magnitude_term: bool = True
 
 
 @dataclass(frozen=True)

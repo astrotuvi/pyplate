@@ -370,6 +370,20 @@ CREATE TABLE applause_dr5.solution_set (
     source_density       real,
     max_separation       real,
     header_wcs           text COLLATE ucs_basic,
+    magterm_applied      smallint,
+    magterm_num_matches  integer,
+    magterm_mag_min      real,
+    magterm_mag_max      real,
+    magterm_mag_ref      real,
+    magterm_score_bright_before real,
+    magterm_score_bright_after real,
+    magterm_score_faint_before real,
+    magterm_score_faint_after real,
+    magterm_rms          real,
+    magterm_center_x     real,
+    magterm_center_y     real,
+    magterm_center_xerr  real,
+    magterm_center_yerr  real,
     timestamp_insert     timestamp with time zone not null default NOW(),
     timestamp_update     timestamp with time zone not null default NOW()
 );
@@ -458,6 +472,23 @@ CREATE TABLE applause_dr5.scanner_pattern (
 );
 
 CREATE TRIGGER set_timestamp BEFORE UPDATE ON applause_dr5.scanner_pattern FOR EACH ROW EXECUTE PROCEDURE trigger_set_timestamp();
+
+CREATE TABLE applause_dr5.astrom_magterm (
+    magterm_id           serial,
+    solutionset_id       integer,
+    process_id           integer,
+    scan_id              integer,
+    plate_id             integer,
+    archive_id           integer,
+    axis                 smallint,
+    pos_term             smallint,
+    mag_order            smallint,
+    coeff                real,
+    timestamp_insert     timestamp with time zone not null default NOW(),
+    timestamp_update     timestamp with time zone not null default NOW()
+);
+
+CREATE TRIGGER set_timestamp BEFORE UPDATE ON applause_dr5.astrom_magterm FOR EACH ROW EXECUTE PROCEDURE trigger_set_timestamp();
 
 CREATE TABLE applause_dr5.phot_calib (
     calib_id             serial,

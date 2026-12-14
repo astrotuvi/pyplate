@@ -9,9 +9,9 @@ The designs of single topics are in the `design/` folder:
 
 - [design/solving.md](design/solving.md): proposed solver for plates with
   several exposures, fragments or fields (not implemented yet).
-- [design/astrometry_magterm.md](design/astrometry_magterm.md): proposed
-  correction of the source positions for a magnitude equation (not
-  implemented yet).
+- [design/astrometry_magterm.md](design/astrometry_magterm.md): correction
+  of the source positions for a magnitude equation, and the Gaia DR4
+  reference catalogue of the solving.
 
 Terms used:
 
@@ -585,15 +585,19 @@ tables:
 | `exposure_sub` name kept; `flag_xmatch`, `x_gaia` and `y_gaia` kept | — |
 | Gaia names also in the index names (`gaiadr4_ind`, `gaiadr4_id_ind`) and the primary key of `source_xmatch` | `source_calib`, `source_xmatch` |
 | no index `exposure_ind` on `exposure_id`, a column the table does not have (the DR4 index cannot be created) | `source` |
+| new `magterm_*` columns: the magnitude term of the source positions, its decision and diagnostics (design/astrometry_magterm.md) | `solution_set` |
+| new table `astrom_magterm`: the coefficients of the magnitude term | — |
 
 The schema additions for blends and photometry methods are decided with those
 developments (section 10).
 
 The Gaia columns are named for DR4 from step 1, but until the code is
 switched to Gaia DR4 data (a separate change, once the DR4 data model is
-known) they hold Gaia EDR3 values: the TAP queries and
-`gaiaedr3_pyplate.fits` stay as they are, and the reference-plate
-comparison replays the EDR3 query results.
+known) they hold Gaia EDR3 values: the TAP queries stay as they are, and the
+reference-plate comparison replays the EDR3 query results. The reference
+stars of the astrometric solving come from the Gaia DR4 catalogue
+`gaiadr4_g15.parquet` (design/astrometry_magterm.md, section 4), which
+replaces `gaiaedr3_pyplate.fits`.
 
 ## 6. Process subpackage
 

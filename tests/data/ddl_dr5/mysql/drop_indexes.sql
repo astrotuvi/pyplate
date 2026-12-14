@@ -130,6 +130,16 @@ DROP INDEX scanner_pattern_plate_ind ON applause_dr5.scanner_pattern;
 
 DROP INDEX scanner_pattern_archive_ind ON applause_dr5.scanner_pattern;
 
+DROP INDEX astrom_magterm_solutionset_ind ON applause_dr5.astrom_magterm;
+
+DROP INDEX astrom_magterm_process_ind ON applause_dr5.astrom_magterm;
+
+DROP INDEX astrom_magterm_scan_ind ON applause_dr5.astrom_magterm;
+
+DROP INDEX astrom_magterm_plate_ind ON applause_dr5.astrom_magterm;
+
+DROP INDEX astrom_magterm_archive_ind ON applause_dr5.astrom_magterm;
+
 DROP INDEX phot_calib_process_ind ON applause_dr5.phot_calib;
 
 DROP INDEX phot_calib_scan_ind ON applause_dr5.phot_calib;

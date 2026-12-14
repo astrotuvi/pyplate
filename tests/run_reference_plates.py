@@ -45,6 +45,7 @@ from pyplate.process.catalog import StarCatalog
 from pyplate.process.pipeline import PlatePipeline
 from pyplate.process.photometry import PhotCalib
 from pyplate.process.process import PlateProcess
+from pyplate.process.solve import refcat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -603,7 +604,7 @@ def write_manifest(run_dir, run, replay, plate_results, cfg):
                 inputs['index_files'].append(
                     file_entry(os.path.join(index_dir, fn), files.index_dir))
 
-    fn_gaia = os.path.join(files.gaia_dir, 'gaiaedr3_pyplate.fits')
+    fn_gaia = refcat.refcat_path(files.gaia_dir)
 
     if os.path.exists(fn_gaia):
         inputs['gaia_files'].append(file_entry(fn_gaia, files.gaia_dir))

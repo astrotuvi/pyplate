@@ -159,6 +159,35 @@ def test_sqlite_process(sqlite_db):
     assert row['timestamp_end'] is not None
 
 
+def test_sqlite_magnitude_term(sqlite_db):
+    from pyplate.process.solve import AstromMagterm, SolutionSet
+    from pyplate.process.solve.magterm import MAG_DEGREE, MagnitudeTerm
+
+    db = sqlite_db
+    term = MagnitudeTerm(coeff_x=np.arange(9.).reshape(MAG_DEGREE, 3),
+                         coeff_y=-np.arange(9.).reshape(MAG_DEGREE, 3),
+                         mag_min=8., mag_max=14., mag_ref=12., imwidth=100,
+                         imheight=100)
+    sset = SolutionSet(magterm_applied=True, magterm_num_matches=800,
+                       magterm_score_bright_after=np.nan, magterm=term)
+    ids = dict(process_id=1, scan_id=2, plate_id=3, archive_id=4)
+    sid = db.write_platesolution(sset, **ids)
+
+    for row in term.table():
+        coeff = AstromMagterm(**{c: row[c] for c in row.colnames})
+        db.write_astrom_magterm(coeff.to_row(), solutionset_id=sid, **ids)
+
+    (row,) = select(db, 'solution_set')
+    assert row['magterm_applied'] == 1
+    assert row['magterm_num_matches'] == 800
+    assert row['magterm_score_bright_after'] is None
+    rows = select(db, 'astrom_magterm')
+    assert len(rows) == 18
+    assert {(r['axis'], r['pos_term'], r['mag_order'], r['coeff'])
+            for r in rows if r['axis'] == 1 and r['mag_order'] == 2} == \
+        {(1, 0, 2, 3.), (1, 1, 2, 4.), (1, 2, 2, 5.)}
+
+
 @pytest.mark.parametrize('rdbms, expected', [
     ('pgsql', 'INSERT INTO applause_dr5.archive (archive_id,archive_name,'
               'institute) VALUES (%s,%s,%s) ON CONFLICT (archive_id) DO '

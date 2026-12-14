@@ -7,13 +7,14 @@ from pyplate.metadata import (Archive, Exposure, Logbook, Logpage, Plate,
                               Preview, Scan, SubExposure)
 from pyplate.process.photometry import PhotCalib, PhotCalibCurve
 from pyplate.process.process import Process
-from pyplate.process.solve import ScannerPattern, Solution, SolutionSet
+from pyplate.process.solve import (AstromMagterm, ScannerPattern, Solution,
+                                   SolutionSet)
 
 SCHEMA = load_schema('applause_dr5.yaml')
 
 CLASSES = [Archive, Plate, Exposure, SubExposure, Scan, Preview, Logbook,
-           Logpage, Process, SolutionSet, Solution, ScannerPattern, PhotCalib,
-           PhotCalibCurve]
+           Logpage, Process, SolutionSet, Solution, ScannerPattern,
+           AstromMagterm, PhotCalib, PhotCalibCurve]
 
 
 @pytest.mark.parametrize('cls', CLASSES)

@@ -490,6 +490,19 @@ class PlateDB:
 
         self.insert('scanner_pattern', out, first=SOLUTION_IDS)
 
+    def write_astrom_magterm(self, row, solutionset_id=None,
+                             process_id=None, scan_id=None, plate_id=None,
+                             archive_id=None) -> None:
+        """Write one coefficient of the magnitude term."""
+        out = dict(zip(SOLUTION_IDS, (solutionset_id, process_id, scan_id,
+                                      plate_id, archive_id)))
+
+        for col in self.schema['astrom_magterm'].column_names:
+            if col not in out and col in _keys(row):
+                out[col] = row[col]
+
+        self.insert('astrom_magterm', out, first=SOLUTION_IDS)
+
     def write_phot_calib(self, phot_calib: dict, process_id=None,
                          scan_id=None, plate_id=None,
                          archive_id=None) -> int:

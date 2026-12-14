@@ -217,6 +217,18 @@ class SourceTable(Table):
             x_source = self['x_source']
             self['x_source'] = (x_source - solution_set.pattern_x(x_source))
 
+    def apply_magnitude_term(self, solution_set) -> None:
+        """
+        Correct the source coordinates for the magnitude term of the
+        solution set (after the scanner pattern, at whose corrected
+        coordinates the term was fitted).
+
+        """
+        dx, dy = solution_set.magterm.correction(
+            self['x_source'], self['y_source'], self['mag_auto'])
+        self['x_source'] = self['x_source'] - dx
+        self['y_source'] = self['y_source'] - dy
+
     def compute_annular_bins(self, imwidth: int, imheight: int,
                              log: ProcessLog) -> None:
         """

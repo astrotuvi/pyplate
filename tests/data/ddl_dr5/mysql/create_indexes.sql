@@ -178,6 +178,20 @@ CREATE INDEX scanner_pattern_plate_ind ON applause_dr5.scanner_pattern (plate_id
 
 CREATE INDEX scanner_pattern_archive_ind ON applause_dr5.scanner_pattern (archive_id);
 
+ALTER TABLE applause_dr5.astrom_magterm ADD CONSTRAINT magterm_pky PRIMARY KEY (magterm_id);
+
+ALTER TABLE applause_dr5.astrom_magterm MODIFY magterm_id INT UNSIGNED NOT NULL AUTO_INCREMENT;
+
+CREATE INDEX astrom_magterm_solutionset_ind ON applause_dr5.astrom_magterm (solutionset_id);
+
+CREATE INDEX astrom_magterm_process_ind ON applause_dr5.astrom_magterm (process_id);
+
+CREATE INDEX astrom_magterm_scan_ind ON applause_dr5.astrom_magterm (scan_id);
+
+CREATE INDEX astrom_magterm_plate_ind ON applause_dr5.astrom_magterm (plate_id);
+
+CREATE INDEX astrom_magterm_archive_ind ON applause_dr5.astrom_magterm (archive_id);
+
 ALTER TABLE applause_dr5.phot_calib ADD CONSTRAINT calib_pky PRIMARY KEY (calib_id);
 
 ALTER TABLE applause_dr5.phot_calib MODIFY calib_id INT UNSIGNED NOT NULL AUTO_INCREMENT;

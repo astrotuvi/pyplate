@@ -1,5 +1,5 @@
-"""Results of the astrometric solving: SolutionSet, Solution and
-ScannerPattern."""
+"""Results of the astrometric solving: SolutionSet, Solution,
+ScannerPattern and AstromMagterm."""
 from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +14,7 @@ from astropy.table import Table
 from ...metadata.base import DbRecord, related
 from ..context import ProcessContext
 from ..log import ProcessLog
+from .magterm import MagnitudeTerm
 
 
 def valid_wcs_header(header, imwidth, imheight):
@@ -390,6 +391,28 @@ class ScannerPattern(DbRecord):
 
 
 @dataclass
+class AstromMagterm(DbRecord):
+    """A coefficient of the magnitude term of the source positions
+    (``astrom_magterm`` table).
+
+    The columns are described in ``applause_dr5.yaml``.
+    """
+
+    table = 'astrom_magterm'
+
+    magterm_id: int | None = None
+    solutionset_id: int | None = None
+    process_id: int | None = None
+    scan_id: int | None = None
+    plate_id: int | None = None
+    archive_id: int | None = None
+    axis: int | None = None
+    pos_term: int | None = None
+    mag_order: int | None = None
+    coeff: float | None = None
+
+
+@dataclass
 class SolutionSet(DbRecord):
     """The astrometric solutions of a plate and the values common to them
     (``solution_set`` table).
@@ -413,6 +436,12 @@ class SolutionSet(DbRecord):
     centroid, radius
         Centre of the solutions and the distance from it to the furthest
         image corner.
+    magterm
+        The magnitude term of the source positions
+        (:class:`~pyplate.process.solve.magterm.MagnitudeTerm`), if it was
+        fitted; it was applied if ``magterm_applied``.
+    magterm_table
+        Its coefficients (the rows of the ``astrom_magterm`` table).
     """
 
     table = 'solution_set'
@@ -433,6 +462,20 @@ class SolutionSet(DbRecord):
     source_density: u.Quantity | None = None
     max_separation: Angle | None = None
     header_wcs: fits.Header | None = None
+    magterm_applied: bool | None = None
+    magterm_num_matches: int | None = None
+    magterm_mag_min: float | None = None
+    magterm_mag_max: float | None = None
+    magterm_mag_ref: float | None = None
+    magterm_score_bright_before: float | None = None
+    magterm_score_bright_after: float | None = None
+    magterm_score_faint_before: float | None = None
+    magterm_score_faint_after: float | None = None
+    magterm_rms: float | None = None
+    magterm_center_x: float | None = None
+    magterm_center_y: float | None = None
+    magterm_center_xerr: float | None = None
+    magterm_center_yerr: float | None = None
 
     plate_solved: bool = related(default=False)
     solutions: list[Solution] = related()
@@ -444,6 +487,8 @@ class SolutionSet(DbRecord):
     imheight: int | None = related(default=None)
     centroid: SkyCoord | None = related(default=None)
     radius: Angle | None = related(default=None)
+    magterm: MagnitudeTerm | None = related(default=None)
+    magterm_table: Table | None = related(default=None)
 
     def create_wcs_header(self, log: ProcessLog) -> None:
         """
