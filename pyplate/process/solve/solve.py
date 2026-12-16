@@ -1,5 +1,6 @@
 """SolveProcess: finding the astrometric solutions of a plate."""
 from __future__ import annotations
+import copy
 import os
 import subprocess as sp
 
@@ -24,7 +25,6 @@ except ImportError:
 # Least number of sources for the multi-exposure pattern search: with fewer,
 # the middle of a large plate has too few pairs of images
 NUM_PATTERN_SOURCES = 3000
-
 
 def select_reference_stars(ctx: ProcessContext, solution: Solution,
                            plate_epoch: float,
@@ -873,7 +873,7 @@ class SolveProcess:
         # another reference star within 5 pixels, in their own solution or
         # in another, are left out
         ref_tables = []
-        xy_ref, sol_ref, gmag_ref = [], [], []
+        xy_ref, sol_ref, gmag_ref, row_ref = [], [], [], []
 
         for i, solution in enumerate(self.solutions):
             tab = select_reference_stars(self.ctx, solution, self.plate_epoch,
@@ -884,12 +884,15 @@ class SolveProcess:
             xy_ref.append(np.column_stack((xr, yr)))
             sol_ref.append(np.full(len(tab), i))
             gmag_ref.append(np.asarray(tab['mag'], dtype=float))
+            row_ref.append(np.arange(len(tab)))
 
         xy_ref = np.concatenate(xy_ref)
         sol_ref = np.concatenate(sol_ref)
         gmag_ref = np.concatenate(gmag_ref)
+        row_ref = np.concatenate(row_ref)
         m = np.isfinite(xy_ref).all(axis=1)
         xy_ref, sol_ref, gmag_ref = xy_ref[m], sol_ref[m], gmag_ref[m]
+        row_ref = row_ref[m]
 
         if len(xy_ref) < magterm.MIN_MATCHES:
             log.write('Too few reference stars for the magnitude term: {:d}'
@@ -899,22 +902,20 @@ class SolveProcess:
         ds, _ = KDT(xy_ref).query(xy_ref, k=2)
         m = ds[:,1] > 5
         xy_ref, sol_ref, gmag_ref = xy_ref[m], sol_ref[m], gmag_ref[m]
+        row_ref = row_ref[m]
 
-        # Match each reference star with the nearest source within 3 pixels
-        ds, ind = KDT(coords_plate).query(xy_ref, k=1)
-        m = ds <= 3.
-        isrc = ind[m]
-        xy_src = coords_plate[isrc]
-        mag = np.asarray(self.sources['mag_auto'][ind_sources[isrc]],
-                         dtype=float)
-        res = magterm.fit(xy_src[:,0], xy_src[:,1], mag, gmag_ref[m],
-                          sol_ref[m], xy_src[:,0] - xy_ref[m,0],
-                          xy_src[:,1] - xy_ref[m,1], len(self.solutions),
-                          self.ctx.imwidth, self.ctx.imheight)
+        # Match the reference stars with the sources from the inside out
+        # and fit the term
+        mag_plate = np.asarray(self.sources[magterm.MAG_COLUMN][ind_sources],
+                               dtype=float)
+        res, iref, isrc = magterm.fit_inside_out(
+            coords_plate, mag_plate, xy_ref, gmag_ref, sol_ref,
+            len(self.solutions), self.ctx.imwidth, self.ctx.imheight,
+            log=lambda msg: log.write(msg, level=4, event=33))
 
         if res is None:
             log.write('Too few matches for the magnitude term: {:d}'
-                      .format(m.sum()), level=4, event=33)
+                      .format(len(iref)), level=4, event=33)
             return
 
         self.magterm_fit = res
@@ -924,21 +925,36 @@ class SolveProcess:
         xy_clean = self._pattern_corrected(np.column_stack(
             (self.sources['x_source'][clean], self.sources['y_source'][clean])))
         dx, dy = res.term.correction(xy_clean[:,0], xy_clean[:,1],
-                                     self.sources['mag_auto'][clean])
+                                     self.sources[magterm.MAG_COLUMN][clean])
         self.magterm_rms = float(np.sqrt(np.mean(dx**2 + dy**2)))
 
-        log.write('Magnitude term: {:d} matches, mag_auto range {:.2f} to '
+        log.write('Magnitude term: {:d} matches, {} range {:.2f} to '
                   '{:.2f}, reference {:.2f}; held-out cell score of bright '
                   'stars {:.3f} -> {:.3f} px, of faint stars {:.3f} -> '
                   '{:.3f} px; rms correction {:.3f} px; radial centre '
                   '{:.0f} +- {:.0f}, {:.0f} +- {:.0f} px'
-                  .format(res.num_matches, res.term.mag_min,
+                  .format(res.num_matches, magterm.MAG_COLUMN,
+                          res.term.mag_min,
                           res.term.mag_max, res.term.mag_ref,
                           res.score_bright_before, res.score_bright_after,
                           res.score_faint_before, res.score_faint_after,
                           self.magterm_rms, res.center_x, res.center_xerr,
                           res.center_y, res.center_yerr),
                   level=4, event=33)
+
+        if res.radial_applied:
+            log.write('Radial part of the magnitude term applied; held-out '
+                      'cell score of bright stars {:.3f} px, of faint stars '
+                      '{:.3f} px; optical centre {:.0f} +- {:.0f}, {:.0f} +- '
+                      '{:.0f} px'
+                      .format(res.score_bright_radial, res.score_faint_radial,
+                              res.optical_center_x, res.optical_center_xerr,
+                              res.optical_center_y, res.optical_center_yerr),
+                      level=4, event=33)
+        else:
+            log.write('Radial part of the magnitude term not applied, optical '
+                      'centre not determined: {}'.format(res.radial_note),
+                      level=4, event=33)
 
         if not res.applied:
             log.write('Magnitude term not applied', level=4, event=33)
@@ -948,20 +964,40 @@ class SolveProcess:
                   'corrected positions', level=4, event=33)
 
         # Refine each solution with SCAMP on the corrected positions of the
-        # matched sources, with the stars to G = 15 as references
-        isrc = np.unique(isrc)
-        xy_src = coords_plate[isrc]
+        # matched sources. After the correction, the stars still carry the
+        # shift of the reference magnitude, which the WCS takes up. The
+        # refinement within MATCH_RADIUS with all the stars to G = 15 (A) is
+        # the default. Where the rings needed a wider match radius, two
+        # more candidates are tried: a pass on the matched pairs only,
+        # within the largest ring radius, so that the WCS can take up large
+        # offsets (B), and B followed by A (C). B or C replaces A only if it
+        # fits held-out matched pairs better (_choose_refinement).
+        crossid_px = max([magterm.MATCH_RADIUS]
+                         + [r['radius'] for r in res.rings
+                            if np.isfinite(r['radius'])])
+        isrc_u = np.unique(isrc)
+        xy_src = coords_plate[isrc_u]
         dx, dy = res.term.correction(
-            xy_src[:,0], xy_src[:,1], self.sources['mag_auto'][ind_sources[isrc]])
+            xy_src[:,0], xy_src[:,1],
+            self.sources[magterm.MAG_COLUMN][ind_sources[isrc_u]])
         coords_corrected = xy_src - np.column_stack((dx, dy))
+        isrc_pair = np.searchsorted(isrc_u, isrc)
 
         for i in range(len(self.solutions)):
             self.astref_tables[i] = ref_tables[i]
-            basefn_solution = '{}-{:02d}'.format(self.ctx.basefn, i+1)
-            scamp.write_reference_catalog(self.ctx, ref_tables[i],
-                                          basefn_solution)
-            self._improve_solution(i, coords_corrected, ind_sources[isrc],
-                                   self.ctx.cfg.solve.distort)
+            p = sol_ref[iref] == i
+            choice = 'A'
+
+            if crossid_px > magterm.MATCH_RADIUS:
+                choice = self._choose_refinement(
+                    i, ['B', 'C'], ref_tables[i], row_ref[iref][p],
+                    coords_corrected, ind_sources[isrc_u], isrc_pair[p],
+                    crossid_px)
+
+            self._refine_candidate(i, choice, ref_tables[i],
+                                   np.unique(row_ref[iref][p]),
+                                   coords_corrected, ind_sources[isrc_u],
+                                   crossid_px)
 
         self.num_iterations += 1
 
@@ -1090,9 +1126,83 @@ class SolveProcess:
         t['extrapolated'] = np.append(xx_extra, yy_extra).astype(int)
         return t
 
-    def _improve_solution(self, i, coords_dewobbled, ind_sources, distort):
+    def _refine_candidate(self, i, choice, ref_table, rows_matched,
+                          coords, ind_sources, crossid_px):
+        """Refine solution i with SCAMP after the magnitude term: A within
+        MATCH_RADIUS with the stars of ref_table, B with the matched stars
+        (rows_matched of ref_table) within crossid_px, C is B followed by
+        A."""
+        basefn_solution = '{}-{:02d}'.format(self.ctx.basefn, i+1)
+        distort = self.ctx.cfg.solve.distort
+
+        if choice in 'BC':
+            scamp.write_reference_catalog(self.ctx, ref_table[rows_matched],
+                                          basefn_solution)
+            self._improve_solution(i, coords, ind_sources, distort,
+                                   crossid_px=crossid_px)
+
+        if choice in 'AC':
+            scamp.write_reference_catalog(self.ctx, ref_table,
+                                          basefn_solution)
+            self._improve_solution(i, coords, ind_sources, distort,
+                                   crossid_px=magterm.MATCH_RADIUS)
+
+    def _choose_refinement(self, i, candidates, ref_table, rows, coords,
+                           ind_sources, ipair, crossid_px) -> str:
+        """Choose the refinement of solution i among A and the candidates
+        (of _refine_candidate) on held-out matched pairs: rows (reference
+        rows) and ipair (rows of coords) are the pairs; a random half of
+        them is left out of all the candidates, which are scored on it
+        with the rms over the cells of the offsets (magterm.cell_rms), so
+        that a part of the plate left far off counts. Another
+        candidate is chosen only if it scores lower than A. The solution is
+        left as it was."""
+        rng = np.random.default_rng(1)
+        test = rng.random(len(rows)) < 0.5
+        keep = np.ones(len(ref_table), bool)
+        keep[rows[test]] = False
+        table_fit = ref_table[keep]
+        # Row numbers of the fitting pairs in table_fit
+        rows_fit = rows[~test]
+        rows_fit = np.unique(np.cumsum(keep)[rows_fit[keep[rows_fit]]] - 1)
+        ra = np.asarray(ref_table['ra'][rows[test]], dtype=float)
+        dec = np.asarray(ref_table['dec'][rows[test]], dtype=float)
+        xy = coords[ipair[test]]
+        start = self.solutions[i]
+        scores = {}
+
+        for choice in ['A'] + candidates:
+            self.solutions[i] = copy.deepcopy(start)
+            self._refine_candidate(i, choice, table_fit, rows_fit, coords,
+                                   ind_sources, crossid_px)
+            xr, yr = wcs.WCS(self.solutions[i].header_wcs).all_world2pix(
+                ra, dec, 1, quiet=True)
+            scores[choice] = magterm.cell_rms(
+                xy[:,0], xy[:,1], xy[:,0] - xr, xy[:,1] - yr,
+                self.ctx.imwidth, self.ctx.imheight)
+
+        self.solutions[i] = start
+        best = 'A'
+
+        for choice in candidates:
+            if scores[choice] < scores[best]:
+                best = choice
+
+        self.ctx.log.write('Refinement {} chosen; held-out cell rms of '
+                           '{:d} matched pairs: {} (A: within {:.1f} px, B: '
+                           'pairs within {:.1f} px, C: B then A)'
+                           .format(best, int(test.sum()),
+                                   ', '.join('{} {:.3f} px'.format(c, v)
+                                             for c, v in scores.items()),
+                                   magterm.MATCH_RADIUS, crossid_px),
+                           level=4, event=33, solution_num=i+1)
+        return best
+
+    def _improve_solution(self, i, coords_dewobbled, ind_sources, distort,
+                          crossid_px=3.):
         """Refine solution i with SCAMP on the pattern-corrected source
-        coordinates and update the centroid of its matched sources."""
+        coordinates, matching within crossid_px pixels, and update the
+        centroid of its matched sources."""
         solution = self.solutions[i]
         astref_table = self.astref_tables[i]
         basefn_solution = '{}-{:02d}'.format(self.ctx.basefn, i+1)
@@ -1122,8 +1232,8 @@ class SolveProcess:
         header = solution.header_wcs
         header.totextfile(fn_ahead, endcard=True, overwrite=True)
 
-        # Use crossid radius of 3 pixels and transform it to arcsec scale
-        crossid_radius = 3. * u.pixel * solution.pixel_scale
+        # Crossid radius in arcsec
+        crossid_radius = crossid_px * u.pixel * solution.pixel_scale
 
         # Limit distortion degree based on the number of sources
         use_distort = distort

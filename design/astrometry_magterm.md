@@ -4,7 +4,12 @@ This document describes a correction of the source positions for a magnitude
 equation: a shift of the measured position that depends on the brightness of
 the star and varies across the plate. It is implemented in
 `solve/magterm.py` and `solve/refcat.py`; the decision thresholds (section 5)
-are starting values, to be set on a wider test set (section 9). It
+are starting values, to be set on a wider test set (section 9). For plates
+with strong coma (reflectors), the term has a radial part about a fitted
+optical centre (3.2), the stars are matched from the inside out (3.3), and
+the SCAMP refinement after the correction is chosen on held-out stars
+(6.2). The tests of sections 1 and 6.1 were made with `mag_auto` as the
+plate magnitude; the term now uses `mag_iso` (section 3). It
 complements [DESIGN.md](../DESIGN.md), which describes the
 current `solve/` package (6.4), and [solving.md](solving.md).
 
@@ -89,10 +94,12 @@ What was tested and rejected:
   cannot be applied to the sources afterwards.
 - **A pure magnitude shift** (the same for the whole plate): removes little,
   because the term varies across the plate.
-- **A radial model** (shift along the radius from one centre, any function
-  of the magnitude): the free model of section 3 is better on all plates
-  tested. The fitted centre is off the scan centre (by 15 to 40 % of the
-  half-width), so a model centred on the scan would be wrong.
+- **A radial model in place of the free model** (shift along the radius
+  from one centre, any function of the magnitude): the free model of
+  section 3 is better on all plates tested. The fitted centre is off the
+  scan centre (by 15 to 40 % of the half-width), so a model centred on the
+  scan would be wrong. On a reflector with strong coma, a radial part on
+  top of the free model is needed (3.2).
 - **A colour term**: after the magnitude term, red and blue stars still
   differ by 0.1 to 0.17 px per magnitude of BP-RP on the Vatican plates. At
   low altitude the shift points away from the zenith, as differential
@@ -108,13 +115,14 @@ were taken with the same telescope and are measured on the same emulsion and
 scan, so they share the term, and fitting it jointly gives the most stars.
 
 1. After `improve_solutions()`, match the sources with Gaia stars down to
-   G = 15 from a local file (section 4).
+   G = 15 from a local file (section 4), from the inside out (3.3).
 2. Fit the residuals of all solutions together (section 3).
-3. Decide with held-out stars whether to apply the term (section 5).
+3. Decide with held-out stars whether to apply the term, and whether to add
+   its radial part (section 5).
 4. If yes: correct `x_source`, `y_source` of all sources, and refine every
    solution once more with SCAMP on the corrected positions and the deeper
-   references. If no: keep the solutions of `improve_solutions()` as they
-   are now.
+   references (6.2). If no: keep the solutions of `improve_solutions()` as
+   they are now.
 5. Store the coefficients and the diagnostics (section 7).
 
 One round is enough: a second fit and SCAMP run changed nothing on the test
@@ -131,20 +139,20 @@ r(x, y, m) = P_s(u, v) + sum_{k=1..3} (a_k + b_k u + c_k v) L_k(w)
 ```
 
 - `u`, `v`: `x_source`, `y_source` scaled to [-1, 1] over the image;
-- `w`: the instrumental `mag_auto` scaled to [-1, 1] over the 1 to 99 %
+- `w`: the instrumental `mag_iso` scaled to [-1, 1] over the 1 to 99 %
   range of the matched sources, and clipped to it;
 - `L_k`: Legendre polynomials;
 - `P_s`: a cubic in `u`, `v` for each solution `s`, the part that the WCS of
   the solution takes up; it is fitted but not applied;
 - the magnitude part (9 coefficients per axis) is shared by all solutions.
 
-The fit is a linear least-squares fit with 3 sigma clipping. Each reference
-star is matched with the nearest source within 3 px; as both are isolated
-(no neighbour within 5 px), a match is unambiguous, and the clipping removes
-the wrong ones.
+The fit is a linear least-squares fit with 3 sigma clipping, each star
+weighted with the inverse of the scatter at its distance from the scan
+centre (3.3). Reference stars and sources are isolated (no neighbour within
+5 px), and the clipping removes the wrong matches.
 
 The correction applied to a source is the magnitude part at its `w` minus
-the magnitude part at `w0`, the scaled median `mag_auto` of the matches:
+the magnitude part at `w0`, the scaled median `mag_iso` of the matches:
 
 ```
 x_source -= sum_k (a_k + b_k u + c_k v) (L_k(w) - L_k(w0))
@@ -158,10 +166,20 @@ afterwards fits them.
   plates.
 - **Cubic in magnitude:** a linear term misses the curvature at the bright
   end; a cubic follows the binned residuals within the fitted range.
-- **`mag_auto`:** `sqrt_isoarea` works equally well; `flux_radius` is worse.
+- **`mag_iso`:** measured over the same pixels above the detection threshold
+  as the isophotal position `x_source`, so it follows how much of the image
+  pulls the position; it is also the plate magnitude of the photometry. On
+  the coma plate S04023_y it lowers the held-out score of the bright stars
+  from 1.38 to 0.77 px against `mag_auto` (faint 0.49 to 0.47 px); on the
+  other test plates the two are about equal. Of the size measures,
+  `sqrt_isoarea` works as well as `mag_auto`; `flux_radius` is worse.
 - **No assumed centre:** the linear terms take up an optical axis anywhere,
   including off the scan centre, without comparing plates. Scans are
-  processed independently, so a centre per telescope is not available.
+  processed independently, so a centre per telescope is not available. The
+  radial part (3.2) fits its centre from the plate itself.
+
+The tests of sections 1 and 6.1 used `mag_auto`; with `mag_iso` the term
+was compared on three plates (6.3).
 
 ### 3.1 Bright end
 
@@ -170,6 +188,82 @@ the end of the range (the clip of `w`), not extrapolated. The 1 % cut is a
 compromise: on LA06962_x the offset keeps growing beyond it, while on
 A1689_1600 the saturated stars turn back. A cut at a saturation measure
 instead of a percentile was not tested (section 10).
+
+### 3.2 Radial part and optical centre
+
+On a reflector with strong coma (S04023_y, a 1-m mirror telescope, 6.3)
+the shift grows faster than linearly towards the edge of the field; without
+the term, the held-out cell score of the bright stars is 9 px. The linear
+magnitude part cannot follow it, and the WCS cannot either, because the shift depends
+on the magnitude. A radial part about the optical centre `(x0, y0)` is
+added:
+
+```
+r(x, y, m) = P_s(u, v) + sum_k (a_k + b_k u + c_k v) L_k(w)
+             + e_r sum_{j=2,3} sum_k d_jk rho^j L_k(w)
+```
+
+- `rho`: the distance from `(x0, y0)` over the half-diagonal of the image;
+- `e_r`: the unit vector away from `(x0, y0)`;
+- `d_jk`: one coefficient per power and magnitude order (6 in all), the
+  same for x and y, so the part points along the radius;
+- the linear part (`j = 1`) is already in the magnitude part.
+
+Third-order coma grows linearly with the field angle and is in the linear
+part. The faster growth, from higher-order coma and from the image size
+changing across the field (field curvature, which changes how much of the
+flare lies above the detection threshold), is taken up by `rho^2` and
+`rho^3`. A `rho^4` term made the centre run off on the test plate and was
+dropped.
+
+The optical centre is found by Nelder-Mead over `(x0, y0)`, bounded to
+the image; for a given centre, the rest is one linear least-squares fit of
+x and y together (the shared `d_jk`). The fit starts from the centre of the
+radial field that best matches the linear magnitude part. Its errors come
+from 20 bootstrap resamplings of the matches.
+
+The centre is used only if it is reliable (section 5). On a Schmidt
+plate, or an astrograph where the term is small or linear, it is not: the
+radial part is then not used, the centre is not determined, and the log
+says why. The optical centre is a property of the telescope, and on the
+plates where it is found, it is logged (and is to be stored, 7.2).
+
+The correction of a source includes the radial part at its `w` minus that
+at `w0`, at its own position.
+
+### 3.3 Matching from the inside out
+
+On S04023_y the shift reaches 20 px at the edge, far beyond a fixed match
+radius of 3 px, so a plain match finds no stars there, and the fit cannot
+learn the shift. The stars are therefore matched from the inside out:
+
+1. **Inner zone:** the stars within 0.15 of the half-diagonal from the scan
+   centre are matched with the nearest source within 3 px. They give the
+   plate's relation of `mag_iso` with G (medians in 0.5 mag bins, extended
+   linearly beyond the end bins) and the magnitude tolerance (3 times the
+   robust scatter about the relation, at least 0.5 mag).
+2. **Fit:** the position part and the magnitude part are fitted to the
+   matches so far, weighted with the inverse of the scatter at the distance
+   of each star. The position part is linear until the zone reaches 0.7 of
+   the half-diagonal (a cubic fitted on a small zone extrapolates badly),
+   then cubic. Once two rings are matched, the radial part (3.2) is fitted
+   too, for the prediction only; whether it is applied is decided at the
+   end.
+3. **Next ring** (0.10 of the half-diagonal): every reference star within
+   the next ring is matched with the nearest source to its predicted
+   position (its expected `mag_iso` from the relation with G), within 3
+   times the scatter measured in the outermost ring so far, grown in
+   proportion to the distance, at least 3 px, and within the magnitude
+   tolerance. The stars inside are matched again around their predicted
+   positions too.
+4. Repeat 2 and 3 to the corner; then fit the term on all matches
+   (section 5).
+
+The scatter of each ring is logged. On a plate whose residuals stay small,
+the match radius stays at 3 px, and the result is the plain match. On
+S04023_y it grows from 3.9 px in the first ring to 21 px at the edge, with
+a scatter of 0.6 px at 2000 px from the centre and about 6 px beyond
+7000 px.
 
 ## 4. Reference stars
 
@@ -271,7 +365,16 @@ The term is applied only where it helps:
    faint (12 <= G < 15) stars.
 4. Apply the term if it lowers the bright score by more than a threshold
    and does not raise the faint score by more than a tolerance.
-5. Then refit on all matches; that fit is the one applied.
+5. If the term is applied, fit it with the radial part (3.2) on the same
+   half. Use the radial part if it lowers the sum of the bright and faint
+   held-out scores by at least 0.03 px and raises neither by more than
+   0.02 px.
+6. Then refit on all matches; that fit is the one applied. The optical
+   centre is reliable if both its bootstrap errors are at most 5 % of the
+   half-diagonal and it is farther than 1 % of the half-diagonal from the
+   image edges (a centre at the edge is the bound of the search, not a
+   measurement). If it is not reliable, the radial part is not used, and
+   the centre is left undetermined.
 
 This decision uses only the polynomial fits, without SCAMP runs.
 
@@ -292,7 +395,9 @@ close to zero.
 - If the term is applied, each solution is refined once more with SCAMP
   (`_improve_solution()`, as in `improve_solutions()`) on the corrected
   positions of the matched sources, with the G < 15 stars as references;
-  they also replace the reference stars of the solution.
+  they also replace the reference stars of the solution. Where the rings
+  needed a wider match radius than 3 px, the refinement is chosen among
+  three candidates (6.2).
 - The result goes into `SolutionSet` (coefficients and diagnostics, section
   7). `PlateProcess.solve_plate()` applies the scanner pattern to the
   sources as before, and then, if the term was applied,
@@ -301,8 +406,13 @@ close to zero.
   thresholds are constants of `magterm.py` (`MIN_MATCHES` = 500,
   `MIN_GAIN_BRIGHT` = 0.03 px, `MAX_LOSS_FAINT` = 0.02 px).
 - Log messages use event 33 (improving the solutions), so no event number
-  changes. The log records the decision and the scores; the radial centre is
+  changes. The log records one line per ring of the matching (3.3), the
+  decision and the scores, whether the radial part is used, with the
+  optical centre and its errors or the reason it is not determined, and the
+  choice of refinement (6.2). The radial centre of the linear part is
   logged as a diagnostic, but not used.
+- The plate magnitude of the term is `magterm.MAG_COLUMN` (`mag_iso`), used
+  by both the fit and `SourceTable.apply_magnitude_term()`.
 
 ### 6.1 First run
 
@@ -323,6 +433,111 @@ decision compares the fits with and without the magnitude part on the same
 G < 15 references, not with the solution to G = 12; a plate where the term
 is applied therefore always moves to the deeper references.
 
+### 6.2 Refinement after the correction
+
+After the correction, the stars still carry the shift of the reference
+magnitude `w0`, which the WCS has to take up. SCAMP matches within 3 px, so
+on S04023_y it could not take up the 6 to 10 px left at 3000 to 6000 px
+from the optical centre. Where the rings of 3.3 needed a match radius
+above 3 px, three candidates are tried from the same starting solution:
+
+- **A:** SCAMP within 3 px with all the G < 15 stars (the refinement of
+  plates whose rings stay at 3 px);
+- **B:** SCAMP with only the matched stars, within the largest match
+  radius of the rings;
+- **C:** B, followed by A.
+
+They are compared on held-out stars: a random half of the matched pairs
+(fixed seed) is left out of all three (A's references lose those stars
+too), and each is scored on it with the rms over the 6 x 6 cells of the
+median offset (`magterm.cell_rms`). The median over the cells, the cell
+score of section 5, missed a part of the plate left far off: on S04023_y it
+chose a candidate that had spoiled the edge. A is kept unless B or C has a
+lower score; the chosen candidate is then run again with all the stars.
+This costs up to six SCAMP runs per solution, a few seconds each, only on
+plates whose rings needed more than 3 px.
+
+A single pass B without the choice helps S04023_y, but made A1719_1600,
+whose rings stay near 3 px, worse by 0.03 to 0.05 px. An earlier choice by
+the median offset of all matched pairs, without holding them out, picked B
+there by a margin of 1 %, because B is fitted on the same pairs.
+
+**SCAMP's limits.** On S04023_y, SCAMP with degree 5, with the measured
+scatter as position errors (weights 1/σ² or 1/σ) and with clipping at 3σ
+gave no robust gain. Its WCS leaves a systematic offset (rms over 12 x 9
+cells of the median offset from Gaia DR4 G < 16) of 2.8 px, while a
+least-squares polynomial fitted to the same pairs leaves 1.8 px at degree
+3, 1.0 px at degree 5 and 0.9 px at degree 7. There are two causes:
+
+- `FLAGS_MASK 0x00ff` drops the sources flagged as blended or with
+  neighbours. On this plate that is 87 % of the matched sources at
+  4500-6000 px from the optical centre and 95 % beyond 7500 px, so SCAMP
+  fits mainly the centre.
+- With those kept, SCAMP's cross-identification within 20 px still leaves
+  about half of the sources near the left and right edges unmatched. The
+  degree-5 polynomial then runs away there by 5 to 14 px. A 30" (40 px)
+  radius fixes it.
+
+SCAMP is therefore to be replaced by our own matching and fit of a TPV
+WCS, which are being tried in the Jupyter repository (`wcs_fit.py`).
+
+### 6.3 Coma plate S04023_y
+
+S04023_y is from a 1-m reflector with strong off-axis coma. Share of the
+Gaia stars with G < 12 with a clean source within 3 px / 8 px, by the
+distance from the scan centre:
+
+| r (px) | 0-1500 | 1500-3000 | 3000-4500 | 4500-6000 | 6000-7500 | 7500-9000 |
+|---|---|---|---|---|---|---|
+| without radial part and inside-out matching | 0.88 / 0.96 | 0.79 / 0.94 | 0.46 / 0.78 | 0.18 / 0.47 | 0.07 / 0.28 | 0.03 / 0.15 |
+| radial part, refinement A only | 0.90 / 0.96 | 0.76 / 0.97 | 0.20 / 0.63 | 0.02 / 0.18 | 0.01 / 0.08 | 0.01 / 0.06 |
+| radial part, refinement chosen (C) | 0.90 / 0.96 | 0.81 / 0.98 | 0.66 / 0.90 | 0.26 / 0.72 | 0.25 / 0.60 | 0.06 / 0.19 |
+
+(with `mag_auto`). The optical centre is at (8226 +- 15, 5702 +- 18) px,
+about 440 px from the scan centre. The held-out score of the bright stars
+falls from 9.2 px without the term to 1.9 px with the linear term and
+1.2 px with the radial part. With refinement A only, the WCS fits the inner
+stars and leaves a radial offset of -6 to -9.5 px at 3000 to 6000 px; the
+chosen refinement leaves -2 to -4 px there and +1 px inside 3000 px. The
+tangential offsets are below 0.1 px.
+
+What remains is mostly the scatter of single stars: 3 to 6 px beyond
+4500 px, about as much as the remaining systematic offset. A polynomial of
+degree 5 instead of 3 would take up part of the systematic offset (the
+share within 3 px at 4500-6000 px from 0.18 to 0.44 in an offline test),
+not the scatter. The crossmatch has to use a match radius that grows with
+the distance from the centre on such plates.
+
+`mag_iso` against `mag_auto`, fitted offline with the same source
+positions, references and WCS (held-out scores of the bright / faint stars
+with the term, px):
+
+| Plate | `mag_auto` | `mag_iso` |
+|---|---|---|
+| S04023_y | 1.38 / 0.49 (radial) | 0.77 / 0.47 (radial) |
+| LA06962_x | 0.86 / 0.77 | 0.92 / 0.69 (radial, centre unstable) |
+| A1719_1600 | not applied | not applied |
+
+On S04023_y the ring scatter is also about 10 % lower with `mag_iso`.
+
+In the pipeline (all steps, refinement chosen as in 6.2), the two are about
+equal. Cell score against Gaia DR4 to G = 18, G < 12 / 12-15 / 15-16 /
+16-17 / 17-18:
+
+| Plate | `mag_auto` | `mag_iso` |
+|---|---|---|
+| A1719_1600 | 0.372 / 0.364 / 0.472 / 0.317 / 0.132 | 0.402 / 0.391 / 0.463 / 0.330 / 0.133 |
+| LA06962_x | 0.167 / 0.142 / 0.277 / 0.338 / 0.279 | 0.159 / 0.145 / 0.251 / 0.344 / 0.284 |
+
+On S04023_y the shares within 3 px and 8 px of the table above change by at
+most 0.03, except G < 12 at 1500-3000 px (0.81 to 0.89); the optical centre
+is (8231 +- 23, 5722 +- 26) px, the same within the errors. With `mag_iso`
+the radial part lowers the held-out score of the faint stars (0.87 to
+0.46 px), not of the bright ones (1.42 to 1.43 px). On LA06962_x the
+centre is now rejected as unreliable (errors 311 and 425 px). `mag_iso` is
+kept for its consistency with the photometry and the isophotal position,
+not for a gain in accuracy.
+
 ## 7. What to record
 
 Proposed DR5 schema changes (`applause_dr5.yaml`), added when the step is
@@ -342,19 +557,35 @@ correction of any source:
 | `mag_order` | tinyint | `k` of `L_k` (1 to 3) |
 | `coeff` | real | coefficient in pixels |
 
+The radial part (3.2) adds rows with `axis` 0 (along the radius),
+`pos_term` 3 (`rho^2`) or 4 (`rho^3`) and `mag_order` 1 to 3, with the
+optical centre of 7.2. `MagnitudeTerm.table()` writes only the linear rows
+so far.
+
 ### 7.2 `solution_set`
 
 | Column | Type | Content |
 |---|---|---|
 | `magterm_applied` | bool | the term was applied (NULL: not fitted) |
 | `magterm_num_matches` | int | matches used in the final fit |
-| `magterm_mag_min`, `magterm_mag_max` | real | the `mag_auto` range of the fit (1 and 99 %) |
-| `magterm_mag_ref` | real | `w0` as `mag_auto`: the magnitude with zero correction |
+| `magterm_mag_min`, `magterm_mag_max` | real | the `mag_iso` range of the fit (1 and 99 %) |
+| `magterm_mag_ref` | real | `w0` as `mag_iso`: the magnitude with zero correction |
 | `magterm_score_bright_before`, `magterm_score_bright_after` | real | held-out cell score of G < 12 without and with the term (px) |
 | `magterm_score_faint_before`, `magterm_score_faint_after` | real | the same for 12 <= G < 15 |
 | `magterm_rms` | real | rms correction over the clean sources (px) |
 | `magterm_center_x`, `magterm_center_y` | real | centre of the radial model (diagnostic) |
 | `magterm_center_xerr`, `magterm_center_yerr` | real | their errors |
+| `magterm_radial_applied` | bool | the radial part (3.2) was used (NULL: not tried) |
+| `magterm_score_bright_radial`, `magterm_score_faint_radial` | real | held-out cell scores with the radial part (px) |
+| `optical_center_x`, `optical_center_y` | real | the optical centre (px); NULL if not reliable |
+| `optical_center_xerr`, `optical_center_yerr` | real | its bootstrap errors (px) |
+| `magterm_radial_note` | text | why the radial part was not used |
+| `magterm_refinement` | char(1) | the refinement chosen (6.2): A, B or C; NULL if only A was run |
+
+Not yet in `applause_dr5.yaml`: the columns from `magterm_radial_applied`
+on, and the radial rows of 7.1. Until then they are only in the log. The
+optical centre is a property of the telescope; stored per plate, it can be
+compared across the plates of a telescope in the database.
 
 The scores of plates where the term was not applied are stored too, so the
 decision can be checked afterwards across a telescope or an archive in the
@@ -394,7 +625,7 @@ field and come from two archives:
 
 - plates from several telescopes, including astrographs with a small field
   (the term should be close to zero and skipped);
-- wide-field plates with large coma;
+- wide-field plates with large coma (S04023_y so far, 6.3);
 - plates with several exposures and broken plates (the joint fit over
   solutions);
 - plates with few stars (the minimum number of matches);
@@ -402,6 +633,24 @@ field and come from two archives:
   and is left out until the solver handles fragments ([solving.md](solving.md)).
 
 ## 10. Open questions
+
+- **Coma plates beyond S04023_y.** The radial part and the inside-out
+  matching are tested on one reflector plate. A plate with several
+  exposures and coma is untested; the radial part is shared by all
+  solutions, like the rest of the term.
+- **The position measure.** `x_source` is the isophotal barycentre
+  (`X_IMAGE`), which the coma flare pulls outwards. A peak or windowed
+  position may scatter less on coma plates; not tested.
+- **Colour of the coma scatter.** Whether the scatter of single stars on
+  S04023_y depends on BP-RP is not tested. A correction would need the
+  colours at solving time.
+- **Distortion degree.** On S04023_y a least-squares fit of degree 5
+  leaves a third of the systematic offset of degree 3 (6.2). SCAMP keeps
+  degree 3 until it is replaced; the degree of the own fit (always 5, or
+  5 only where significant coma is found) is to be decided there.
+- **The faint end of the refinement choice.** The candidates of 6.2 are
+  fitted and scored on stars to G = 15. On A1719_1600 the chosen candidate
+  is better for G < 15 and up to 0.02 px worse for G = 15-17.
 
 - **Bright-end cutoff:** the 1 % percentile clip, or a cut at a saturation
   measure (section 3.1).

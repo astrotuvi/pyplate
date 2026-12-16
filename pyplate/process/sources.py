@@ -224,8 +224,9 @@ class SourceTable(Table):
         coordinates the term was fitted).
 
         """
+        from .solve.magterm import MAG_COLUMN
         dx, dy = solution_set.magterm.correction(
-            self['x_source'], self['y_source'], self['mag_auto'])
+            self['x_source'], self['y_source'], self[MAG_COLUMN])
         self['x_source'] = self['x_source'] - dx
         self['y_source'] = self['y_source'] - dy
 

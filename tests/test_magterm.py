@@ -81,6 +81,110 @@ def test_shared_term_over_two_solutions():
     assert res.applied
 
 
+def coma_shift(x, y, gmag, center, amp):
+    """Radial shift away from center, growing as rho^3 and towards faint
+    stars (a coma-like term that a linear magnitude part cannot follow)."""
+    rnorm = np.hypot(W, H) / 2.
+    ex, ey = (x - center[0]) / rnorm, (y - center[1]) / rnorm
+    rho = np.hypot(ex, ey)
+    f = amp * (gmag - 11.5) / 3.5
+    return f * ex * rho ** 2 * rnorm / 1000., f * ey * rho ** 2 * rnorm / 1000.
+
+
+def coma_matches(amp, center=(4300., 3500.), n=6000, seed=4):
+    rng = np.random.default_rng(seed)
+    x, y = rng.uniform(0, W, n), rng.uniform(0, H, n)
+    gmag = rng.uniform(8., 15., n)
+    mag = gmag - 2. + rng.normal(0., 0.05, n)
+    tx, ty = coma_shift(x, y, gmag, center, amp)
+    rx = tx + rng.normal(0., 0.1, n)
+    ry = ty + rng.normal(0., 0.1, n)
+    return (x, y, mag, gmag, np.zeros(n, int), rx, ry), (tx, ty)
+
+
+def test_radial_part_and_optical_centre():
+    args, (tx, ty) = coma_matches(amp=10.)
+    res = magterm.fit(*args, num_solutions=1, imwidth=W, imheight=H,
+                      radial=True)
+    assert res.applied and res.radial_applied
+    assert res.score_bright_radial < res.score_bright_after
+    assert abs(res.optical_center_x - 4300.) < 200.
+    assert abs(res.optical_center_y - 3500.) < 200.
+    assert 0. < res.optical_center_xerr < 200.
+    x, y, mag = args[:3]
+    dx, dy = res.term.correction(x, y, mag)
+    # The true shift at the measured magnitude (mag = G - 2 apart from its
+    # noise), relative to the reference magnitude at the same position
+    tm, _ = coma_shift(x, y, mag + 2., (4300., 3500.), 10.)
+    tx0, _ = coma_shift(x, y, np.full(len(x), res.term.mag_ref + 2.),
+                        (4300., 3500.), 10.)
+    ex = (tm - tx0) - dx
+    within = (mag > res.term.mag_min) & (mag < res.term.mag_max)
+    # The shift reaches tens of pixels; what is left is below 1 % of it
+    assert (np.sqrt(np.mean(ex[within] ** 2))
+            < 0.01 * np.sqrt(np.mean(tx[within] ** 2)))
+
+
+def test_no_radial_pattern_centre_not_determined():
+    """A linear magnitude term only (as on a Schmidt plate): the radial
+    part is not used and the optical centre is left undetermined."""
+    args, _ = synthetic_matches(amp=3e-4)
+    res = magterm.fit(*args, num_solutions=1, imwidth=W, imheight=H,
+                      radial=True)
+    assert res.applied and not res.radial_applied
+    assert res.radial_note
+    assert np.isnan(res.optical_center_x) and np.isnan(res.optical_center_y)
+    assert res.term.coeff_radial is None
+
+
+def plate_sources(amp, noise_edge=1.5, n_ref=12000, n_extra=20000, seed=5):
+    """Reference stars and the sources of a synthetic plate: each star
+    shifted by the coma term, with noise growing towards the edge, plus
+    unrelated sources."""
+    rng = np.random.default_rng(seed)
+    xy_ref = np.column_stack([rng.uniform(0, W, n_ref),
+                              rng.uniform(0, H, n_ref)])
+    gmag = rng.uniform(9., 15., n_ref)
+    tx, ty = coma_shift(xy_ref[:, 0], xy_ref[:, 1], gmag, (4300., 3500.), amp)
+    r = np.hypot(xy_ref[:, 0] - W / 2, xy_ref[:, 1] - H / 2)
+    noise = 0.3 + noise_edge * r / np.hypot(W, H) * 2
+    xy_src = xy_ref + np.column_stack([tx, ty]) + rng.normal(
+        0., 1., (n_ref, 2)) * noise[:, None]
+    mag = gmag - 2. + rng.normal(0., 0.1, n_ref)
+    extra = np.column_stack([rng.uniform(0, W, n_extra),
+                             rng.uniform(0, H, n_extra)])
+    xy_src = np.vstack([xy_src, extra])
+    mag = np.concatenate([mag, rng.uniform(7., 15., n_extra)])
+    return xy_src, mag, xy_ref, gmag, np.hypot(tx, ty)
+
+
+def test_inside_out_follows_large_shifts():
+    xy_src, mag, xy_ref, gmag, shift = plate_sources(amp=10.)
+    assert np.percentile(shift, 99) > 15.     # beyond a fixed 3-px match
+    lines = []
+    res, iref, isrc = magterm.fit_inside_out(
+        xy_src, mag, xy_ref, gmag, np.zeros(len(xy_ref), int), 1, W, H,
+        log=lines.append)
+    assert len(lines) == len(res.rings) > 3
+    # Most stars are matched, also those shifted by more than 10 px, and
+    # almost all with their own source
+    assert len(iref) > 0.8 * len(xy_ref)
+    assert (shift[iref] > 10.).sum() > 0.7 * (shift > 10.).sum()
+    assert np.mean(isrc == iref) > 0.97
+    assert res.radial_applied
+    assert abs(res.optical_center_x - 4300.) < 300.
+    assert abs(res.optical_center_y - 3500.) < 300.
+
+
+def test_inside_out_small_shifts_keep_radius():
+    """Residuals that stay small keep the match radius at MATCH_RADIUS."""
+    xy_src, mag, xy_ref, gmag, _ = plate_sources(amp=0., noise_edge=0.)
+    res, iref, isrc = magterm.fit_inside_out(
+        xy_src, mag, xy_ref, gmag, np.zeros(len(xy_ref), int), 1, W, H)
+    assert all(r['radius'] == magterm.MATCH_RADIUS for r in res.rings)
+    assert not res.radial_applied
+
+
 def catalog_stars(n=20000, seed=3):
     rng = np.random.default_rng(seed)
     ra = rng.uniform(0., 360., n)
