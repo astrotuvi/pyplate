@@ -150,41 +150,46 @@ def build_query(lo: int, hi: int, table: str = 'gaiadr4.gaia_source') -> str:
 def build_catalog(filename: str,
                   tap_url: str = 'https://gaia.aip.de/tap',
                   table: str = 'gaiadr4.gaia_source', level: int = 3,
-                  piece_dir: str | None = None) -> None:
+                  piece_dir: str | None = None, token: str = '') -> None:
     """
     Build the reference catalogue from a Gaia DR4 TAP service.
 
     The stars are queried one HEALPix pixel of the given level at a time,
     so that no query exceeds the row limit of the service; each pixel is
-    kept as a file in ``piece_dir`` (default: ``<filename>.pieces``), so
-    that an interrupted build continues where it stopped. The pieces are
-    then joined in HEALPix order into ``filename``.
+    kept as a parquet file in ``piece_dir`` (default:
+    ``<filename>.pieces``), so that an interrupted build continues where it
+    stopped. The pieces are then joined in HEALPix order into ``filename``.
+    ``token`` is the token of the service (default: the environment variable
+    ``GAIA_AIP_TOKEN``).
 
     """
-    import pyvo
+    from ..tap import tap_service
 
     if piece_dir is None:
         piece_dir = filename + '.pieces'
 
+    def piece_file(p):
+        return os.path.join(piece_dir, '{:06d}.parquet'.format(p))
+
     os.makedirs(piece_dir, exist_ok=True)
-    service = pyvo.dal.TAPService(tap_url)
+    service = tap_service(tap_url, token)
     shift = 2 * (29 - level)
     npix = 12 * 4 ** level
 
     for p in range(npix):
-        fn_piece = os.path.join(piece_dir, '{:06d}.fits'.format(p))
+        fn_piece = piece_file(p)
 
         if os.path.exists(fn_piece):
             continue
 
         query = build_query(p << shift, (p + 1) << shift, table)
         t = service.run_async(query, maxrec=10 ** 8).to_table()
-        t.write(fn_piece + '.tmp', format='fits', overwrite=True)
+        t.write(fn_piece + '.tmp', format='parquet', overwrite=True)
         os.replace(fn_piece + '.tmp', fn_piece)
 
     def pieces():
         for p in range(npix):
-            t = Table.read(os.path.join(piece_dir, '{:06d}.fits'.format(p)))
+            t = Table.read(piece_file(p), format='parquet')
 
             if len(t) > 0 and not np.all(t['ref_epoch'] == ref_epoch):
                 raise ValueError('Reference epochs of the stars differ')
@@ -194,7 +199,7 @@ def build_catalog(filename: str,
     ref_epoch = None
 
     for p in range(npix):
-        t = Table.read(os.path.join(piece_dir, '{:06d}.fits'.format(p)))
+        t = Table.read(piece_file(p), format='parquet')
 
         if len(t) > 0:
             ref_epoch = float(t['ref_epoch'][0])

@@ -210,6 +210,9 @@ Processing
 ``[Catalog]``
     ``catalog`` (``Gaia``), ``protocol`` (``TAP`` or ``SQL``),
     ``table_name``; with ``SQL``, the database in ``[Catalog.connection]``.
+    ``tap_token``: the token of the TAP service (gaia.aip.de, shown in the
+    account's profile); if empty, the environment variable
+    ``GAIA_AIP_TOKEN``, and without either the queries are anonymous.
 
 ``[Programs]``
     ``sextractor_path``, ``psfex_path``, ``scamp_path``,

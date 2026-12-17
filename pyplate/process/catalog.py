@@ -1,12 +1,12 @@
 import os
 import numpy as np
-import pyvo as vo
 import warnings
 from astropy.table import Table, MaskedColumn, vstack, setdiff
 from astropy.coordinates import SkyCoord
 from astropy import units as u
 #from astroquery.gaia import Gaia
 from .solve import SolutionSet
+from .tap import tap_service as gaia_tap_service
 from ..database.database import BACKENDS
 
 
@@ -75,7 +75,8 @@ class StarCatalog(Table):
         """
 
         # Initialise TAP service
-        tap_service = vo.dal.TAPService('https://gaia.aip.de/tap')
+        token = self.conf.catalog.tap_token if self.conf is not None else ''
+        tap_service = gaia_tap_service('https://gaia.aip.de/tap', token)
 
         # Schema and table name in the Gaia database
         table_name = 'gaiaedr3.gaia_source'

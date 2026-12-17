@@ -231,6 +231,34 @@ def test_refcat_read_by_region(tmp_path):
         <= set(t['source_id'])
 
 
+def test_build_catalog_joins_pieces(tmp_path):
+    # Pieces of all level-0 pixels as build_catalog() writes the query
+    # results, with a star without BP and an empty piece: the build only
+    # joins them
+    stars = catalog_stars()
+    stars['ref_epoch'] = 2017.5
+    stars['phot_bp_mean_mag'] = np.ma.masked_array(
+        stars['phot_bp_mean_mag'], mask=np.arange(len(stars)) == 0)
+    piece_dir = tmp_path / 'pieces'
+    piece_dir.mkdir()
+    level0 = stars['healpix29'] >> 58
+
+    for p in range(12):
+        piece = stars[level0 == p] if p != 3 else stars[:0]
+        piece.write(piece_dir / '{:06d}.parquet'.format(p), format='parquet')
+
+    fn = str(tmp_path / refcat.REFCAT_FILENAME)
+    refcat.build_catalog(fn, level=0, piece_dir=str(piece_dir))
+    assert refcat.reference_epoch(fn) == 2017.5
+
+    t = Table.read(fn, format='parquet')
+    kept = stars[level0 != 3]
+    assert len(t) == len(kept)
+    assert np.all(np.diff(t['healpix29']) >= 0)
+    assert set(t['source_id']) == set(kept['source_id'])
+    assert np.isnan(t['phot_bp_mean_mag'][t['source_id'] == 0][0])
+
+
 def test_pixel_ranges_merge_neighbours():
     assert refcat._pixel_ranges(np.array([5, 3, 4, 9]), 28) == \
         [(3 << 2, 6 << 2), (9 << 2, 10 << 2)]

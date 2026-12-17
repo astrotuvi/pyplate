@@ -20,14 +20,16 @@ class AstrometryNetIndex:
         if len(args) == 1:
             self.index_dir = args[0]
 
-    def query_gaia(self):
+    def query_gaia(self, token=''):
         """
         Build the astrometric reference catalogue (Gaia DR4, G < 15) in
-        the index directory, from which the indexes are made.
+        the index directory, from which the indexes are made. ``token`` is
+        the token of the TAP service (default: the environment variable
+        ``GAIA_AIP_TOKEN``).
 
         """
 
-        refcat.build_catalog(refcat.refcat_path(self.index_dir))
+        refcat.build_catalog(refcat.refcat_path(self.index_dir), token=token)
 
     def create_index_year(self, year, max_scale=None, min_scale=None,
                           sort_by='Gmag'):

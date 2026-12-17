@@ -231,12 +231,14 @@ class CatalogConfig:
 
     ``protocol`` is ``TAP`` or ``SQL``; with ``SQL``, ``connection``
     (``[Catalog.connection]``) is the database with the Gaia table
-    ``table_name``.
+    ``table_name``. ``tap_token`` is the token of the TAP service
+    (gaia.aip.de); if empty, the environment variable ``GAIA_AIP_TOKEN``.
     """
 
     catalog: str = 'Gaia'
     protocol: str = 'TAP'
     table_name: str | None = None
+    tap_token: str = ''
     connection: ConnectionConfig | None = None
 
 
