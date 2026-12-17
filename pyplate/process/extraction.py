@@ -4,8 +4,10 @@ All runs read the inverted image ``<basefn>_inverted.fits`` and write their
 files to the scratch directory.
 """
 import os
+import re
 import subprocess as sp
 import xml.etree.ElementTree as ET
+from html.entities import name2codepoint
 
 import numpy as np
 from astropy.io import fits
@@ -116,8 +118,7 @@ def measure_sky(ctx: ProcessContext) -> tuple[float, float] | None:
     cnf += 'XML_NAME         sex.xml\n'
     run_sextractor(ctx, ['NUMBER'], cnf, event=21)
 
-    tree = ET.parse(os.path.join(ctx.work_dir, 'sex.xml'))
-    root = tree.getroot()
+    root = read_sextractor_xml(os.path.join(ctx.work_dir, 'sex.xml'))
 
     if root[1][4][15][11].attrib['name'] == 'Background_Mean':
         sky = float(root[1][4][15][19][0][0][8].text)
@@ -125,6 +126,22 @@ def measure_sky(ctx: ProcessContext) -> tuple[float, float] | None:
         return sky, sky_sigma
 
     return None
+
+
+def read_sextractor_xml(path: str) -> ET.Element:
+    """
+    Parse SExtractor's XML output. SExtractor copies FITS header values
+    (OBJECT) into it with HTML entities such as ``&auml;``, which XML does
+    not define; they are turned into numeric character references first.
+
+    """
+    with open(path, 'rb') as f:
+        text = f.read()
+    xml_entities = (b'amp', b'lt', b'gt', b'quot', b'apos')
+    text = re.sub(rb'&(\w+);', lambda m: m.group(0) if m.group(1) in xml_entities
+                  else b'&#%d;' % name2codepoint.get(m.group(1).decode(), 0xFFFD),
+                  text)
+    return ET.fromstring(text)
 
 
 def extract_catalog(ctx: ProcessContext, threshold: float, absolute: bool,
