@@ -82,13 +82,16 @@ def test_shared_term_over_two_solutions():
 
 
 def coma_shift(x, y, gmag, center, amp):
-    """Radial shift away from center, growing as rho^3 and towards faint
-    stars (a coma-like term that a linear magnitude part cannot follow)."""
+    """Radial shift away from center, rho F(q) with q = mag + 5 log10(rho)
+    (mag = G - 2): large for bright stars and levelling off towards the
+    edge, as the isophotal centroid of a comatic image does (a term that a
+    linear magnitude part cannot follow)."""
     rnorm = np.hypot(W, H) / 2.
     ex, ey = (x - center[0]) / rnorm, (y - center[1]) / rnorm
     rho = np.hypot(ex, ey)
-    f = amp * (gmag - 11.5) / 3.5
-    return f * ex * rho ** 2 * rnorm / 1000., f * ey * rho ** 2 * rnorm / 1000.
+    q = gmag - 2. + 5. * np.log10(np.maximum(rho, 1e-6))
+    f = amp * rnorm / 1000. / (1. + 10. ** (0.4 * (q - 8.)))
+    return f * ex, f * ey
 
 
 def coma_matches(amp, center=(4300., 3500.), n=6000, seed=4):

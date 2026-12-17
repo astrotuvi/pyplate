@@ -56,8 +56,8 @@ class AstrometryNetIndex:
         # Stars to G = 12 of the reference catalogue
         fn_gaia = refcat.refcat_path(self.index_dir)
         ref_epoch = refcat.reference_epoch(fn_gaia)
-        gaia_tab = Table(pq.read_table(
-            fn_gaia, filters=[('phot_g_mean_mag', '<', 12.)]).to_pandas())
+        tab = pq.read_table(fn_gaia, filters=[('phot_g_mean_mag', '<', 12.)])
+        gaia_tab = Table({c: tab[c].to_numpy() for c in tab.column_names})
 
         year_tab = Table()
         year_tab['RA'] = (gaia_tab['ra'] 

@@ -139,8 +139,8 @@ r(x, y, m) = P_s(u, v) + sum_{k=1..3} (a_k + b_k u + c_k v) L_k(w)
 ```
 
 - `u`, `v`: `x_source`, `y_source` scaled to [-1, 1] over the image;
-- `w`: the instrumental `mag_iso` scaled to [-1, 1] over the 1 to 99 %
-  range of the matched sources, and clipped to it;
+- `w`: the instrumental `mag_iso` scaled to [-1, 1] over the full range
+  of the matched sources (3.1), and clipped to it;
 - `L_k`: Legendre polynomials;
 - `P_s`: a cubic in `u`, `v` for each solution `s`, the part that the WCS of
   the solution takes up; it is fitted but not applied;
@@ -184,10 +184,14 @@ was compared on three plates (6.3).
 ### 3.1 Bright end
 
 Outside the fitted magnitude range the correction is held at its value at
-the end of the range (the clip of `w`), not extrapolated. The 1 % cut is a
-compromise: on LA06962_x the offset keeps growing beyond it, while on
-A1689_1600 the saturated stars turn back. A cut at a saturation measure
-instead of a percentile was not tested (section 10).
+the end of the range (the clip of `w`), not extrapolated. The range is the
+full range of `mag_iso` of the matches. It was the 1 to 99 % range: on
+S04023_y that held the correction of the brightest 1 % (`mag_iso` < 4.81,
+among them V466 Cyg at 4.38) at the value of 4.81, while their shift at the
+edge still grows by about 9 px from `mag_iso` 6 to 4. On LA06962_x the
+offset also keeps growing beyond the 1 % cut, while on A1689_1600 the
+saturated stars turn back; the full range follows both, as far as the
+cubic can. A cut at a saturation measure was not tested (section 10).
 
 ### 3.2 Radial part and optical centre
 
@@ -200,21 +204,48 @@ added:
 
 ```
 r(x, y, m) = P_s(u, v) + sum_k (a_k + b_k u + c_k v) L_k(w)
-             + e_r sum_{j=2,3} sum_k d_jk rho^j L_k(w)
+             + e_r rho F(q),   q = m + 5 log10(rho)
 ```
 
-- `rho`: the distance from `(x0, y0)` over the half-diagonal of the image;
+- `rho`: the distance from `(x0, y0)` over the half-diagonal of the image,
+  held at `rho_max`, the largest `rho` of the matches;
 - `e_r`: the unit vector away from `(x0, y0)`;
-- `d_jk`: one coefficient per power and magnitude order (6 in all), the
-  same for x and y, so the part points along the radius;
-- the linear part (`j = 1`) is already in the magnitude part.
+- `F`: a linear spline in `q` with knots every 1 mag from
+  `mag_min + 5 log10(0.1)` to `mag_max`, held beyond them; one coefficient
+  per knot (11 on S04023_y), the same for x and y, so the part points
+  along the radius.
 
-Third-order coma grows linearly with the field angle and is in the linear
-part. The faster growth, from higher-order coma and from the image size
-changing across the field (field curvature, which changes how much of the
-flare lies above the detection threshold), is taken up by `rho^2` and
-`rho^3`. A `rho^4` term made the centre run off on the test plate and was
-dropped.
+Third-order coma moves the light centre of an image linearly with the
+field angle; that is in the linear part. `x_source` is the centroid of the
+isophote, though, and how far the comatic tail pulls it depends on how
+much of the tail lies above the detection threshold. The tail spreads over
+an area that grows as `rho^2`, so `q`, the magnitude per that area, sets
+it: near the axis the shift grows faster than linearly, farther out it
+levels off as the tail sinks below the threshold, and it does so at a
+larger `rho` for a brighter star. One function `F` of `q` replaces a
+surface in `rho` and `m`. The model is a description, not a derivation:
+it is used because it fits better with fewer coefficients (below).
+
+Earlier forms, on S04023_y (held-out cell score of the bright / faint
+stars, px; offset of V466 Cyg, mag_iso 4.38 at 7400 px from the centre,
+from its Gaia position relative to its neighbours):
+
+| Radial part | Coefficients | Bright | Faint | V466 Cyg |
+|---|---|---|---|---|
+| `rho^2`, `rho^3` times `L_k(w)`, 1-99 % range | 6 | applied, but it turns over: -31 px at 5500 px, +26 px at 9000 px for `mag_iso` 3-5 | | 20 px |
+| none (full range) | 0 | 1.66 | 0.99 | 9.9 px |
+| linear spline in `rho` (knots every 0.1) times `L_k(w)` | 27 | 1.10 | 0.59 | 4.8 px |
+| `rho F(q)` | 11 | 0.86 | 0.48 | 4.5 px |
+
+The cubic in `rho` cannot follow a shift that levels off: it overshot to
+45 px at 6800 px and fell back to 4 px at the edge, where the bright stars
+were few, and it pushed them outward instead of in. After the `rho F(q)`
+correction the radial offsets of all magnitudes agree within 1 to 3 px at
+every distance (what is common to them, the WCS takes up). A check that
+rejected a radial part turning over towards the edge was tried and
+dropped: the isophotal shift can turn over for real at the faint end,
+where the tail is lost first, and both splines are held beyond the
+matches, so they do not extrapolate.
 
 The optical centre is found by Nelder-Mead over `(x0, y0)`, bounded to
 the image; for a given centre, the rest is one linear least-squares fit of
@@ -228,8 +259,9 @@ radial part is then not used, the centre is not determined, and the log
 says why. The optical centre is a property of the telescope, and on the
 plates where it is found, it is logged (and is to be stored, 7.2).
 
-The correction of a source includes the radial part at its `w` minus that
-at `w0`, at its own position.
+The correction of a source includes the radial part at its `q` minus that
+at the `q` of the reference magnitude, at its own position:
+`rho (F(q) - F(q_ref))`.
 
 ### 3.3 Matching from the inside out
 
@@ -255,7 +287,14 @@ learn the shift. The stars are therefore matched from the inside out:
    times the scatter measured in the outermost ring so far, grown in
    proportion to the distance, at least 3 px, and within the magnitude
    tolerance. The stars inside are matched again around their predicted
-   positions too.
+   positions too. A star not matched so is matched with the nearest source
+   whose isophote (radius `sqrt(isoarea / pi)`) contains its predicted
+   position, within the magnitude tolerance: the centroid of a large
+   comatic image can lie farther from its star than the scatter of the
+   ring allows. On S04023_y this adds the bright stars at the edge that
+   the ring radius missed (G < 11.5 beyond 7500 px from the optical
+   centre: 92 instead of 41), and removes the bias towards those already
+   near their prediction.
 4. Repeat 2 and 3 to the corner; then fit the term on all matches
    (section 5).
 
@@ -557,9 +596,9 @@ correction of any source:
 | `mag_order` | tinyint | `k` of `L_k` (1 to 3) |
 | `coeff` | real | coefficient in pixels |
 
-The radial part (3.2) adds rows with `axis` 0 (along the radius),
-`pos_term` 3 (`rho^2`) or 4 (`rho^3`) and `mag_order` 1 to 3, with the
-optical centre of 7.2. `MagnitudeTerm.table()` writes only the linear rows
+The radial part (3.2) adds rows with `axis` 0 (along the radius), one per
+knot of `F`, with the knot's `q` and the optical centre and `rho_max` of
+7.2 (the columns for them are to be decided). `MagnitudeTerm.table()` writes only the linear rows
 so far.
 
 ### 7.2 `solution_set`
@@ -568,7 +607,7 @@ so far.
 |---|---|---|
 | `magterm_applied` | bool | the term was applied (NULL: not fitted) |
 | `magterm_num_matches` | int | matches used in the final fit |
-| `magterm_mag_min`, `magterm_mag_max` | real | the `mag_iso` range of the fit (1 and 99 %) |
+| `magterm_mag_min`, `magterm_mag_max` | real | the `mag_iso` range of the fit (all matches) |
 | `magterm_mag_ref` | real | `w0` as `mag_iso`: the magnitude with zero correction |
 | `magterm_score_bright_before`, `magterm_score_bright_after` | real | held-out cell score of G < 12 without and with the term (px) |
 | `magterm_score_faint_before`, `magterm_score_faint_after` | real | the same for 12 <= G < 15 |
@@ -646,14 +685,24 @@ field and come from two archives:
   colours at solving time.
 - **Distortion degree.** On S04023_y a least-squares fit of degree 5
   leaves a third of the systematic offset of degree 3 (6.2). SCAMP keeps
-  degree 3 until it is replaced; the degree of the own fit (always 5, or
-  5 only where significant coma is found) is to be decided there.
+  degree 3 until it is replaced. In the own fit (Jupyter `wcs_fit.py`),
+  each refinement candidate of 6.2 is also tried with degree 5, and the
+  held-out choice picks the degree with the refinement. Tying degree 5 to
+  the radial part failed on LA02333_x: with the full magnitude range
+  (3.1) its radial part no longer gains enough to be used, while degree 5
+  still lowers its systematic offset. With the choice, degree 5 wins on
+  all four test plates; systematic offset against isolated Gaia G < 15
+  stars (rms of the cell medians, px), SCAMP / own fit at degree 3 /
+  chosen degree: S04023_y 2.81 / – / 0.90 (degree 5 before too), A1719_1600
+  0.96 / 1.00 / 0.52, LA06962_x 0.37 / 0.35 / 0.22, LA02333_x 0.27 / 0.27 /
+  0.21 (solutions 1-4 averaged). Whether degree 5 overfits plates with few
+  stars is not tested; the held-out choice should keep degree 3 there.
 - **The faint end of the refinement choice.** The candidates of 6.2 are
   fitted and scored on stars to G = 15. On A1719_1600 the chosen candidate
   is better for G < 15 and up to 0.02 px worse for G = 15-17.
 
-- **Bright-end cutoff:** the 1 % percentile clip, or a cut at a saturation
-  measure (section 3.1).
+- **Bright-end cutoff:** the full range of the matches, or a cut at a
+  saturation measure (section 3.1).
 - **Plate halves exposed with different methods** (e.g. a direct image and
   an objective-prism exposure, [solving.md](solving.md)): one shared term
   may not fit both. If the joint fit is worse than separate fits per field

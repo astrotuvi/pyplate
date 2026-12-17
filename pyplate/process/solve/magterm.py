@@ -8,28 +8,38 @@ plate are fitted with
     r = P_s(u, v) + sum_{k=1..3} (a_k + b_k u + c_k v) L_k(w)
 
 where ``u``, ``v`` are the pixel coordinates scaled to [-1, 1] over the
-image, ``w`` is ``mag_iso`` (:data:`MAG_COLUMN`) scaled to [-1, 1] over its 1--99 % range among
-the matches (and clipped to it), ``L_k`` are Legendre polynomials, and
+image, ``w`` is ``mag_iso`` (:data:`MAG_COLUMN`) scaled to [-1, 1] over
+its range among the matches (MAG_RANGE, and clipped to it), ``L_k`` are Legendre polynomials, and
 ``P_s`` is a cubic in ``u``, ``v`` for each solution ``s``, the part that the
 WCS of the solution takes up. The magnitude part is shared by all solutions.
 The correction of a source is the magnitude part at its ``w`` minus the
 magnitude part at the median magnitude of the matches.
 
-Where the shift grows faster than linearly towards the edge (coma of a
+Where the shift does not grow linearly towards the edge (coma of a
 reflector), a radial part about the optical centre ``(x0, y0)`` is added,
 
-    e_r sum_{j=2,3} sum_k d_jk rho^j L_k(w),
+    e_r rho F(q),  q = mag_iso + 5 log10(rho),
 
-``rho`` the distance from ``(x0, y0)`` over the half-diagonal of the image
-and ``e_r`` the unit vector away from it. Its linear part (j = 1) is inside
-the magnitude part above. The optical centre is fitted; the radial part is
-used only if it improves the held-out cell scores (:func:`fit`).
+``rho`` the distance from ``(x0, y0)`` over the half-diagonal of the
+image (held at ``rho_max``, the largest ``rho`` of the matches) and ``e_r``
+the unit vector away from it. The isophotal centroid of a comatic image
+shifts by how much of its tail lies above the detection threshold, and the
+tail spreads over an area that grows as rho^2: ``q`` is the magnitude of
+the image per that area. ``F`` is a linear spline in ``q`` with knots every
+Q_STEP from ``mag_min + 5 log10(RHO_MIN)`` to ``mag_max``, held beyond them.
+The correction of a source is ``rho (F(q) - F(q_ref))``, ``q_ref`` the ``q``
+of the reference magnitude at the same ``rho``. The optical centre is
+fitted; the radial part is used only if it improves the held-out cell
+scores (:func:`fit`).
 
 The matches are found from the inside out (:func:`fit_inside_out`): in
 the inner zone at the scan centre within MATCH_RADIUS, then ring by ring
 around the positions that the fit so far predicts, within MATCH_NSIGMA
 times the scatter measured in the ring before (at least MATCH_RADIUS) and
 within the magnitude tolerance of the plate's relation of mag_iso with G.
+A star that is not matched so is matched with a source whose isophote
+contains its predicted position: the centroid of a large (comatic) image
+can lie farther from the star than the scatter of the ring allows.
 The stars are weighted with the inverse of the scatter at their radius.
 """
 from __future__ import annotations
@@ -66,11 +76,18 @@ MIN_CELL_STARS = 15
 # Degree in magnitude
 MAG_DEGREE = 3
 
+# Range of the magnitude part: these percentiles of mag_iso of the
+# matches (all of them: the brightest stars have the largest shifts)
+MAG_RANGE = (0, 100)
+
 # Linear position terms of the magnitude part, in this order
 POS_TERMS = ('constant', 'u', 'v')
 
-# Powers of rho of the radial part
-RADIAL_POWERS = (2, 3)
+# Knots of the radial part: every Q_STEP magnitudes in q = mag_iso +
+# 5 log10(rho), from the brightest magnitude at RHO_MIN to the faintest at
+# rho = 1 (the half-diagonal of the image)
+Q_STEP = 1.
+RHO_MIN = 0.1
 
 # The radial part is used if it lowers the sum of the held-out cell scores
 # of the bright and the faint stars by at least MIN_GAIN_RADIAL and raises
@@ -133,20 +150,29 @@ def magnitude_columns(u: np.ndarray, v: np.ndarray,
                             for p in (np.ones_like(u), u, v)])
 
 
-def radial_columns(x: np.ndarray, y: np.ndarray, w: np.ndarray, x0: float,
-                   y0: float, rnorm: float) -> tuple[np.ndarray, np.ndarray]:
-    """The x and y columns of the radial part e_r rho^j L_k(w), j in
-    RADIAL_POWERS, k = 1..MAG_DEGREE, in the order of
+def radial_knots(mag_min: float, mag_max: float) -> np.ndarray:
+    """Knots of F in q for the magnitude range of the matches."""
+    q_lo = mag_min + 5. * np.log10(RHO_MIN)
+    return np.arange(q_lo, mag_max, Q_STEP)
+
+
+def radial_columns(x: np.ndarray, y: np.ndarray, mag: np.ndarray, x0: float,
+                   y0: float, rnorm: float, rho_max: float,
+                   knots: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The x and y columns of the radial part e_r rho (q - q_i)_+, q =
+    mag + 5 log10(rho) held within the knots q_i, in the order of
     ``MagnitudeTerm.coeff_radial``."""
     ex, ey = (x - x0) / rnorm, (y - y0) / rnorm
     rho = np.hypot(ex, ey)
-    lw = legendre.legvander(w, MAG_DEGREE)
-    # e_r rho^j = (ex, ey) rho^(j - 1)
-    cx = [ex * rho ** (j - 1) * lw[:, k] for j in RADIAL_POWERS
-          for k in range(1, MAG_DEGREE + 1)]
-    cy = [ey * rho ** (j - 1) * lw[:, k] for j in RADIAL_POWERS
-          for k in range(1, MAG_DEGREE + 1)]
-    return np.column_stack(cx), np.column_stack(cy)
+    # The unit vector e_r (zero at the centre, where the part is zero)
+    ux = np.divide(ex, rho, out=np.zeros_like(ex), where=rho > 0)
+    uy = np.divide(ey, rho, out=np.zeros_like(ey), where=rho > 0)
+    rho = np.minimum(rho, rho_max)
+    q = mag + 5. * np.log10(np.maximum(rho, 1e-6))
+    q = np.clip(q, knots[0], knots[-1] + Q_STEP)
+    hinge = [rho * np.maximum(q - knot, 0.) for knot in knots]
+    return (np.column_stack([ux * h for h in hinge]),
+            np.column_stack([uy * h for h in hinge]))
 
 
 @dataclass
@@ -165,10 +191,12 @@ class MagnitudeTerm:
     imwidth, imheight
         Image size, the range of the scaled coordinates.
     coeff_radial
-        Coefficients of the radial part (pixels), shape
-        (len(RADIAL_POWERS), MAG_DEGREE), or None without it.
+        Coefficients of the radial part (pixels), one per knot of
+        :func:`radial_knots`, or None without it.
     center_x, center_y
         The optical centre (pixels) of the radial part.
+    rho_max
+        The largest rho of the matches; the radial part is held beyond it.
     """
 
     coeff_x: np.ndarray
@@ -181,6 +209,7 @@ class MagnitudeTerm:
     coeff_radial: np.ndarray | None = None
     center_x: float = np.nan
     center_y: float = np.nan
+    rho_max: float = np.nan
 
     @property
     def rnorm(self) -> float:
@@ -204,9 +233,11 @@ class MagnitudeTerm:
         dy[ok] = a @ self.coeff_y.ravel()
 
         if self.coeff_radial is not None:
-            args = (self.center_x, self.center_y, self.rnorm)
-            cx, cy = radial_columns(x[ok], y[ok], w, *args)
-            cx0, cy0 = radial_columns(x[ok], y[ok], w0, *args)
+            args = (self.center_x, self.center_y, self.rnorm, self.rho_max,
+                    radial_knots(self.mag_min, self.mag_max))
+            cx, cy = radial_columns(x[ok], y[ok], mag[ok], *args)
+            cx0, cy0 = radial_columns(x[ok], y[ok],
+                                      np.full(ok.sum(), self.mag_ref), *args)
             dx[ok] += (cx - cx0) @ self.coeff_radial.ravel()
             dy[ok] += (cy - cy0) @ self.coeff_radial.ravel()
 
@@ -300,10 +331,11 @@ class RadialFit:
     minimises the weighted squared residuals of the rows kept."""
 
     def __init__(self, a: np.ndarray, x: np.ndarray, y: np.ndarray,
-                 w: np.ndarray, rx: np.ndarray, ry: np.ndarray,
+                 mag: np.ndarray, rx: np.ndarray, ry: np.ndarray,
                  weights: np.ndarray, imwidth: int, imheight: int,
-                 start: tuple[float, float]):
-        self.a, self.x, self.y, self.w = a, x, y, w
+                 start: tuple[float, float], knots: np.ndarray):
+        self.a, self.x, self.y, self.mag = a, x, y, mag
+        self.knots = knots
         self.r = np.concatenate([rx, ry])
         self.wt = weights
         self.imwidth, self.imheight = imwidth, imheight
@@ -324,9 +356,15 @@ class RadialFit:
                                 'maxiter': 300})
         self._fit(res.x[0], res.x[1], clip=True)
         self.center = (float(res.x[0]), float(res.x[1]))
+        self.rho_max = self._rho_max(*self.center)
+
+    def _rho_max(self, x0: float, y0: float) -> float:
+        """The largest rho of the rows about (x0, y0)."""
+        return float(np.hypot(self.x - x0, self.y - y0).max() / self.rnorm)
 
     def _matrix(self, x0: float, y0: float) -> np.ndarray:
-        cx, cy = radial_columns(self.x, self.y, self.w, x0, y0, self.rnorm)
+        cx, cy = radial_columns(self.x, self.y, self.mag, x0, y0, self.rnorm,
+                                self._rho_max(x0, y0), self.knots)
         z = np.zeros_like(self.a)
         return np.block([[self.a, z, cx], [z, self.a, cy]])
 
@@ -357,17 +395,18 @@ class RadialFit:
                 self.coeff[2 * na:])
 
     def predict(self, a: np.ndarray, x: np.ndarray, y: np.ndarray,
-                w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                mag: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The fitted residuals of other rows (columns ``a``)."""
         cax, cay, crad = self.coefficients()
-        cx, cy = radial_columns(x, y, w, *self.center, self.rnorm)
+        cx, cy = radial_columns(x, y, mag, *self.center, self.rnorm,
+                                self.rho_max, self.knots)
         return a @ cax + cx @ crad, a @ cay + cy @ crad
 
     def residuals(self, a: np.ndarray, x: np.ndarray, y: np.ndarray,
-                  w: np.ndarray, rx: np.ndarray, ry: np.ndarray
+                  mag: np.ndarray, rx: np.ndarray, ry: np.ndarray
                   ) -> tuple[np.ndarray, np.ndarray]:
         """Residuals of other rows (columns ``a``) after this fit."""
-        px, py = self.predict(a, x, y, w)
+        px, py = self.predict(a, x, y, mag)
         return rx - px, ry - py
 
 
@@ -492,7 +531,7 @@ def fit(x: np.ndarray, y: np.ndarray, mag: np.ndarray, gmag: np.ndarray,
     if n < MIN_MATCHES:
         return None
 
-    mag_min, mag_max = np.percentile(mag, [1, 99])
+    mag_min, mag_max = np.percentile(mag, MAG_RANGE)
     u, v = scale(x, 0., imwidth), scale(y, 0., imheight)
     w = scale(mag, mag_min, mag_max)
 
@@ -560,9 +599,10 @@ def fit(x: np.ndarray, y: np.ndarray, mag: np.ndarray, gmag: np.ndarray,
     # The radial part, started from the radial centre of the linear part
     start = ((center_x, center_y) if np.isfinite([center_x, center_y]).all()
              else (imwidth / 2., imheight / 2.))
-    rf = RadialFit(a[half], x[half], y[half], w[half], rx[half], ry[half],
-                   wt[half], imwidth, imheight, start)
-    ex, ey = rf.residuals(a, x, y, w, rx, ry)
+    knots = radial_knots(mag_min, mag_max)
+    rf = RadialFit(a[half], x[half], y[half], mag[half], rx[half], ry[half],
+                   wt[half], imwidth, imheight, start, knots)
+    ex, ey = rf.residuals(a, x, y, mag, rx, ry)
 
     for name, sel in groups:
         scores[name, 'radial'] = cell_score(x[sel], y[sel], ex[sel], ey[sel],
@@ -580,15 +620,16 @@ def fit(x: np.ndarray, y: np.ndarray, mag: np.ndarray, gmag: np.ndarray,
 
     # The radial part fitted to all matches, the errors of the centre from
     # resamplings
-    rf = RadialFit(a, x, y, w, rx, ry, wt, imwidth, imheight, rf.center)
+    rf = RadialFit(a, x, y, mag, rx, ry, wt, imwidth, imheight, rf.center,
+                   knots)
     cax, cay, crad = rf.coefficients()
     rng = np.random.default_rng(2)
     boot = []
 
     for _ in range(NUM_BOOTSTRAP):
         i = rng.integers(0, n, n)
-        boot.append(RadialFit(a[i], x[i], y[i], w[i], rx[i], ry[i], wt[i],
-                              imwidth, imheight, rf.center).center)
+        boot.append(RadialFit(a[i], x[i], y[i], mag[i], rx[i], ry[i], wt[i],
+                              imwidth, imheight, rf.center, knots).center)
 
     boot = np.array(boot)
     err_x, err_y = float(np.std(boot[:, 0])), float(np.std(boot[:, 1]))
@@ -609,9 +650,8 @@ def fit(x: np.ndarray, y: np.ndarray, mag: np.ndarray, gmag: np.ndarray,
         coeff_y=cay[-nq:].reshape(MAG_DEGREE, -1),
         mag_min=float(mag_min), mag_max=float(mag_max),
         mag_ref=float(np.median(mag[rf.keep])), imwidth=imwidth,
-        imheight=imheight,
-        coeff_radial=crad.reshape(len(RADIAL_POWERS), MAG_DEGREE),
-        center_x=rf.center[0], center_y=rf.center[1])
+        imheight=imheight, coeff_radial=crad, center_x=rf.center[0],
+        center_y=rf.center[1], rho_max=rf.rho_max)
     result.radial_applied = True
     result.num_matches = int(rf.keep.sum())
     result.optical_center_x, result.optical_center_y = rf.center
@@ -655,6 +695,7 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
                    xy_ref: np.ndarray, gmag_ref: np.ndarray,
                    sol_ref: np.ndarray, num_solutions: int, imwidth: int,
                    imheight: int, radial: bool = True,
+                   size_src: np.ndarray | None = None,
                    log: Callable[[str], None] | None = None
                    ) -> tuple[MagtermFit | None, np.ndarray, np.ndarray]:
     """
@@ -670,7 +711,10 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
     is matched with the nearest source to its predicted position, within
     MATCH_NSIGMA times the scatter of the ring before (grown in
     proportion to the radius, at least MATCH_RADIUS) and within the
-    magnitude tolerance of its expected mag_iso. On a plate whose
+    magnitude tolerance of its expected mag_iso. A star that is not
+    matched so is matched with the nearest source whose isophotal radius
+    (``size_src``) is at least its distance from the predicted position,
+    within the magnitude tolerance. On a plate whose
     residuals stay small, the radius stays MATCH_RADIUS. With ``radial``,
     the predictions include the radial part once RADIAL_MIN_RINGS rings
     are matched.
@@ -686,6 +730,9 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
         Number of solutions and image size.
     radial
         Whether to try the radial part.
+    size_src
+        Isophotal radii (pixels) of the sources, sqrt(isoarea / pi); no
+        matching within the isophote if None.
     log
         Function that takes a line of the log (one per ring); none if None.
 
@@ -703,6 +750,16 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
     tree = KDT(xy_src)
     rings = []
 
+    tree_large = None
+
+    if size_src is not None:
+        size_src = np.asarray(size_src, float)
+        large = np.where(size_src > MATCH_RADIUS)[0]
+
+        if len(large):
+            tree_large = KDT(xy_src[large])
+            size_max = float(size_src[large].max())
+
     def match(pred, zone, radius, expected=None, tol=None):
         d, i = tree.query(pred[zone])
         ok = d <= radius[zone]
@@ -710,7 +767,29 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
         if expected is not None:
             ok &= np.abs(mag_src[i] - expected[zone]) <= tol
 
-        return np.where(zone)[0][ok], i[ok]
+        ind_zone = np.where(zone)[0]
+
+        if expected is None or tree_large is None:
+            return ind_zone[ok], i[ok]
+
+        # Stars not matched: the nearest large source whose isophote
+        # contains the predicted position
+        rest = np.where(~ok)[0]
+        k = min(8, len(large))
+        dl, il = tree_large.query(pred[ind_zone[rest]], k=k,
+                                  distance_upper_bound=size_max)
+        dl, il = dl.reshape(len(rest), k), il.reshape(len(rest), k)
+        found = np.isfinite(dl)
+        j = large[np.where(found, il, 0)]
+        found &= dl <= size_src[j]
+        found &= (np.abs(mag_src[j] - expected[ind_zone[rest]][:, None])
+                  <= tol)
+        has = found.any(axis=1)
+        first = np.argmax(found, axis=1)
+        i = i.copy()
+        i[rest[has]] = j[has, first[has]]
+        ok[rest[has]] = True
+        return ind_zone[ok], i[ok]
 
     # Inner zone
     r_zone = INNER_FRAC * rmax
@@ -738,7 +817,7 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
         xs, ys = xy_src[ind_src, 0], xy_src[ind_src, 1]
         rx, ry = xs - xy_ref[ind_ref, 0], ys - xy_ref[ind_ref, 1]
         degree = 3 if r_zone >= CUBIC_FRAC * rmax else 1
-        mag_min, mag_max = np.percentile(mag_src[ind_src], [1, 99])
+        mag_min, mag_max = np.percentile(mag_src[ind_src], MAG_RANGE)
         sol = sol_ref[ind_ref]
         w_src = scale(mag_src[ind_src], mag_min, mag_max)
         a = design_matrix(scale(xs, 0., imwidth), scale(ys, 0., imheight),
@@ -758,10 +837,10 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
                                        imwidth, imheight)
                 if not np.isfinite(center).all():
                     center = (xc, yc)
-            rf = RadialFit(a, xs, ys, w_src, rx, ry, wt, imwidth, imheight,
-                           center)
+            rf = RadialFit(a, xs, ys, mag_src[ind_src], rx, ry, wt, imwidth,
+                           imheight, center, radial_knots(mag_min, mag_max))
             center = rf.center
-            ex, ey = rf.residuals(a, xs, ys, w_src, rx, ry)
+            ex, ey = rf.residuals(a, xs, ys, mag_src[ind_src], rx, ry)
         else:
             ex, ey = rx - a @ cx, ry - a @ cy
 
@@ -786,7 +865,7 @@ def fit_inside_out(xy_src: np.ndarray, mag_src: np.ndarray,
 
         if rf is not None:
             pred = xy_ref + np.column_stack(
-                rf.predict(a, xy_ref[:, 0], xy_ref[:, 1], w_exp))
+                rf.predict(a, xy_ref[:, 0], xy_ref[:, 1], expected))
         else:
             pred = xy_ref + np.column_stack([a @ cx, a @ cy])
         sigma = prof_s[-1] if prof_s else 1.

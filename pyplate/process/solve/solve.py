@@ -908,9 +908,12 @@ class SolveProcess:
         # and fit the term
         mag_plate = np.asarray(self.sources[magterm.MAG_COLUMN][ind_sources],
                                dtype=float)
+        size_plate = np.sqrt(np.asarray(self.sources['isoarea'][ind_sources],
+                                        dtype=float) / np.pi)
         res, iref, isrc = magterm.fit_inside_out(
             coords_plate, mag_plate, xy_ref, gmag_ref, sol_ref,
             len(self.solutions), self.ctx.imwidth, self.ctx.imheight,
+            size_src=size_plate,
             log=lambda msg: log.write(msg, level=4, event=33))
 
         if res is None:
@@ -983,14 +986,16 @@ class SolveProcess:
         coords_corrected = xy_src - np.column_stack((dx, dy))
         isrc_pair = np.searchsorted(isrc_u, isrc)
 
+        candidates = self._refinement_candidates(crossid_px)
+
         for i in range(len(self.solutions)):
             self.astref_tables[i] = ref_tables[i]
             p = sol_ref[iref] == i
             choice = 'A'
 
-            if crossid_px > magterm.MATCH_RADIUS:
+            if candidates:
                 choice = self._choose_refinement(
-                    i, ['B', 'C'], ref_tables[i], row_ref[iref][p],
+                    i, candidates, ref_tables[i], row_ref[iref][p],
                     coords_corrected, ind_sources[isrc_u], isrc_pair[p],
                     crossid_px)
 
@@ -1125,6 +1130,11 @@ class SolveProcess:
         t['shift'] = np.append(xx_pattern, yy_pattern)
         t['extrapolated'] = np.append(xx_extra, yy_extra).astype(int)
         return t
+
+    def _refinement_candidates(self, crossid_px) -> list[str]:
+        """The refinements to try besides A (_refine_candidate): B and C
+        where the rings needed a wider match radius than MATCH_RADIUS."""
+        return ['B', 'C'] if crossid_px > magterm.MATCH_RADIUS else []
 
     def _refine_candidate(self, i, choice, ref_table, rows_matched,
                           coords, ind_sources, crossid_px):
