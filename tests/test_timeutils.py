@@ -8,6 +8,7 @@ from pyplate.metadata.timeutils import (combine_orig_times,
 
 POTSDAM = (52.38056, 13.06417, 107)
 MOCK_HILL = (58.27, 26.72, 70)
+HAMBURG = (53.4805, 10.2404, 40)
 
 
 def test_sidereal_to_ut():
@@ -17,10 +18,34 @@ def test_sidereal_to_ut():
 
 
 def test_sidereal_time_of_24_hours_or_more():
-    # POT015 000620: ST 24:24:16 is in the next day
+    # POT015 000620: ST 24:24:16 is in the night that starts on the date
     t = compute_exposure_times('1910-12-06', 'ST 24:24:16', None, None,
                                1800., POTSDAM, False)
-    assert t.ut_start.startswith('1910-12-07')
+    assert t.ut_start == '1910-12-06T18:33:21'
+
+
+def test_sidereal_times_in_the_night_of_the_date():
+    # Issue #10: Hamburg plates 62954 (ST 23:49) and 62955 (ST 00:01) of
+    # 1950-12-08 are twelve minutes apart, with or without evening dates
+    for evening_date in (False, True):
+        t1 = compute_exposure_times('1950-12-08', 'ST 23:49', None, None,
+                                    600., HAMBURG, evening_date)
+        t2 = compute_exposure_times('1950-12-08', 'ST 00:01', None, None,
+                                    600., HAMBURG, evening_date)
+        assert (t1.ut_start, t2.ut_start) == ('1950-12-08T18:00:21',
+                                              '1950-12-08T18:12:19')
+    # An end past 24 h does not move the start
+    t = compute_exposure_times('1950-12-08', 'ST 23:50', 'ST 24:10', None,
+                               None, HAMBURG, True)
+    assert (t.ut_start, t.ut_end) == ('1950-12-08T18:01:21',
+                                      '1950-12-08T18:21:18')
+
+
+def test_sidereal_time_far_from_greenwich():
+    # Siding Spring: ST 20:00 is in the evening of the date (local noon,
+    # not 12:00 UT, starts the night)
+    assert sidereal_to_ut('1960-10-15', '20:00', -31.27, 149.07, 1165) == \
+        '1960-10-15T08:28:13'
 
 
 def test_ut_and_local_time():

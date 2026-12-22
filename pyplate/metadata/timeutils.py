@@ -144,8 +144,10 @@ def sidereal_to_ut(date: str, st: str, latitude: float, longitude: float,
                    elevation: float | None) -> str:
     """UT (ISO) of the sidereal time ``st`` in the night of ``date``.
 
-    Uses the next transit after noon of a star at the right ascension of
-    the sidereal time (pyEphem).
+    Uses the next transit after local noon (mean solar time at the site) of
+    a star at the right ascension of the sidereal time (pyEphem). The date
+    is thus the date of the evening; sidereal times of 24 h or more are
+    taken modulo 24 h.
     """
     loc = ephem.Observer()
     loc.lat = str(latitude)
@@ -154,7 +156,8 @@ def sidereal_to_ut(date: str, st: str, latitude: float, longitude: float,
     if elevation:
         loc.elevation = elevation
 
-    loc.date = '%s %s' % (date, '12:00:00')
+    loc.date = ephem.Date(ephem.Date('%s %s' % (date, '12:00:00')) -
+                          longitude / 360.)
     star = ephem.FixedBody()
     star._dec = 0.
     star._epoch = date
@@ -281,10 +284,12 @@ def compute_exposure_times(date_orig: str | None, time_start: str | None,
     ut_start = None
     ut_end = None
 
-    # Times of 24 h or more, and times after midnight with evening dates
+    # Times of 24 h or more, and times after midnight with evening dates.
+    # Not for sidereal times: sidereal_to_ut() already finds them in the
+    # night that starts on the recorded date.
     if tme:
         tme = _complete_time(tme)
-        shifted = _next_day(t_date, tme, evening_date)
+        shifted = None if tz == 'ST' else _next_day(t_date, tme, evening_date)
 
         if shifted:
             date_orig, tme = shifted
@@ -292,7 +297,7 @@ def compute_exposure_times(date_orig: str | None, time_start: str | None,
 
     if tms:
         tms = _complete_time(tms)
-        shifted = _next_day(t_date, tms, evening_date)
+        shifted = None if tz == 'ST' else _next_day(t_date, tms, evening_date)
 
         if shifted:
             date_orig, tms = shifted
